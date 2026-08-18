@@ -24,3 +24,5 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 .env-copy1
+dist/
+build/

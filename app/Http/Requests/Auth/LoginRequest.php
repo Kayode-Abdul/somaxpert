@@ -69,10 +69,10 @@ class LoginRequest extends FormRequest
         $lab = \App\Models\Lab::first();
         $syncUrl = ($lab && $lab->sync_url)
             ? $lab->sync_url
-            : env('SYNC_LIVE_SERVER_URL', 'https://YOUR_LIVE_SERVER.com/api/sync');
+            : env('SYNC_LIVE_SERVER_URL', 'https://somaxpert.com/api/sync');
 
         try {
-            $response = \Illuminate\Support\Facades\Http::timeout(15)->post("{$syncUrl}/login", [
+            $response = \Illuminate\Support\Facades\Http::timeout(60)->post("{$syncUrl}/login", [
                 'email' => $this->email,
                 'password' => $this->password,
             ]);
@@ -83,17 +83,29 @@ class LoginRequest extends FormRequest
 
                 // Provision Lab record locally
                 if ($labData) {
+                    $labColumns = \Illuminate\Support\Facades\Schema::getColumnListing('labs');
+                    $cleanLabData = \Illuminate\Support\Arr::only($labData, $labColumns);
+                    
                     $localLab = \App\Models\Lab::updateOrCreate(
                     ['sync_id' => $labData['sync_id']],
-                        \Illuminate\Support\Arr::except($labData, ['id', 'is_synced'])
+                        \Illuminate\Support\Arr::except($cleanLabData, ['id', 'is_synced', 'license_signature'])
                     );
+                    
+                    // Secure the local SQLite database by signing the expiration date
+                    $localLab->update([
+                        'license_signature' => $localLab->generateLicenseSignature()
+                    ]);
+                    
                     $userData['lab_id'] = $localLab->id;
                 }
 
                 // Provision User record locally
+                $userColumns = \Illuminate\Support\Facades\Schema::getColumnListing('users');
+                $cleanUserData = \Illuminate\Support\Arr::only($userData, $userColumns);
+                
                 $localUser = \App\Models\User::updateOrCreate(
                 ['email' => $userData['email']],
-                    \Illuminate\Support\Arr::except($userData, ['id', 'is_synced'])
+                    \Illuminate\Support\Arr::except($cleanUserData, ['id', 'is_synced'])
                 );
 
                 // Now log in the local user

@@ -209,9 +209,9 @@
     {{-- Print toolbar — only rendered for the web view --}}
     @if(empty($is_pdf))
     <div class="print-toolbar">
-        <button class="btn-back" onclick="history.back()">
+        <a class="btn-back" href="{{ route('test-orders.show-batch', $orderNumber) }}">
             ← Back
-        </button>
+        </a>
         <button class="btn-print" onclick="window.print()">
             🖨️ Print Invoice
         </button>
@@ -222,13 +222,9 @@
     @endif
 
     @if(!empty($is_pdf))
-    {{-- PDF only: header with base64-encoded image --}}
-    <div class="header">
-        @if(isset($lab) && isset($lab->header_base64) && $lab->header_base64)
-        <img src="{{ $lab->header_base64 }}" style="width: 100%; max-height: 200px; object-fit: contain;">
-        @else
+    {{-- PDF only: header with company name --}}
+    <div class="header" style="margin-top: 20px; margin-bottom: 20px;">
         <div style="font-size: 24px; font-weight: bold; padding-top: 20px;">{{ $lab->name ?? 'LABORATORY' }}</div>
-        @endif
     </div>
     @endif
 
@@ -303,14 +299,7 @@
         </div>
     </div>
 
-    @if(!empty($is_pdf))
-    {{-- PDF only: footer with base64-encoded image --}}
-    <div class="footer">
-        @if(isset($lab) && isset($lab->footer_base64) && $lab->footer_base64)
-        <img src="{{ $lab->footer_base64 }}" style="width: 100%; max-height: 120px; object-fit: contain;">
-        @endif
-    </div>
-    @endif
+
 </body>
 
 </html>

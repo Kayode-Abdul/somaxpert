@@ -4,10 +4,14 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import GuestLayout from '@/Layouts/GuestLayout';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { FormEventHandler, useState } from 'react';
-import { Building2, User, Eye, EyeOff } from 'lucide-react';
+import { FormEventHandler, useState, useEffect } from 'react';
+import { Building2, User, Eye, EyeOff, Key, CheckCircle, AlertCircle, ShoppingCart } from 'lucide-react';
+import axios from 'axios';
 
-export default function Register() {
+export default function Register({ freeTrialDays = 0 }: { freeTrialDays?: number }) {
+    const queryParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const keyParam = queryParams ? queryParams.get('key') || '' : '';
+
     const { data, setData, post, processing, errors, reset } = useForm({
         lab_name: '',
         lab_email: '',
@@ -17,13 +21,72 @@ export default function Register() {
         email: '',
         password: '',
         password_confirmation: '',
+        activation_key: keyParam,
     });
 
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
+    const [isKeyVerified, setIsKeyVerified] = useState(false);
+    const [verificationError, setVerificationError] = useState<string | null>(null);
+    const [verifying, setVerifying] = useState(false);
+    const [keySuccessMessage, setKeySuccessMessage] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (keyParam) {
+            verifyActivationKey(keyParam);
+        }
+    }, [keyParam]);
+
+    const verifyActivationKey = (key: string) => {
+        if (!key) return;
+        setVerifying(true);
+        setVerificationError(null);
+        setKeySuccessMessage(null);
+
+        axios.post(route('register.verify-key'), {
+            activation_key: key
+        })
+        .then((response) => {
+            setVerifying(false);
+            if (response.data.valid) {
+                setIsKeyVerified(true);
+                setKeySuccessMessage(response.data.message);
+            } else {
+                setIsKeyVerified(false);
+                setVerificationError(response.data.message || 'Key is invalid.');
+            }
+        })
+        .catch((err) => {
+            setVerifying(false);
+            setIsKeyVerified(false);
+            setVerificationError(err.response?.data?.message || 'Verification failed. Please check key.');
+        });
+    };
+
+    const handleKeyChange = (value: string) => {
+        handleKeyChangeAction(value);
+    };
+
+    const handleKeyChangeAction = (value: string) => {
+        setData('activation_key', value);
+        setIsKeyVerified(false);
+        setVerificationError(null);
+        setKeySuccessMessage(null);
+    };
+
+    const triggerManualVerify = () => {
+        verifyActivationKey(data.activation_key);
+    };
+
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
+        
+        // If they entered a key, or if trial is disabled, they MUST verify a key
+        if ((data.activation_key.trim().length > 0 || freeTrialDays <= 0) && !isKeyVerified) {
+            setVerificationError('You must verify your activation key before submitting.');
+            return;
+        }
 
         post(route('register'), {
             onFinish: () => reset('password', 'password_confirmation'),
@@ -35,6 +98,66 @@ export default function Register() {
             <Head title="Register New Laboratory" />
 
             <form onSubmit={submit}>
+                {/* Activation Key Verification Section - Hidden if trial active */}
+                {freeTrialDays <= 0 && (
+                    <div className="mb-6 pb-6 border-b border-gray-200 dark:border-gray-700">
+                        <div className="flex justify-between items-center mb-4">
+                            <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center">
+                                <Key className="w-5 h-5 mr-2 text-[#3e8189] dark:text-[#51cbce]" />
+                                Activation Key *
+                            </h3>
+                            <Link
+                                href={route('purchase-key.show')}
+                                className="inline-flex items-center gap-1 text-xs font-bold text-[#3e8189] hover:text-[#3e8189]/80 dark:text-[#51cbce] dark:hover:text-[#51cbce]/80"
+                            >
+                                <ShoppingCart className="w-3.5 h-3.5" />
+                                Buy Activation Key
+                            </Link>
+                        </div>
+
+                        <div className="space-y-4">
+                            <div className="flex gap-2">
+                                <div className="flex-1">
+                                    <TextInput
+                                        id="activation_key"
+                                        name="activation_key"
+                                        value={data.activation_key}
+                                        placeholder="LAB-XXXX-YYYY-ZZZZ"
+                                        className="block w-full font-mono font-bold tracking-wider"
+                                        onChange={(e) => handleKeyChange(e.target.value)}
+                                        required={freeTrialDays <= 0}
+                                    />
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={triggerManualVerify}
+                                    disabled={verifying || !data.activation_key || isKeyVerified}
+                                    className="px-4 py-2 bg-[#3e8189] hover:bg-[#3e8189]/80 text-white font-bold text-sm rounded-lg transition disabled:opacity-50"
+                                >
+                                    {verifying ? 'Checking...' : isKeyVerified ? 'Verified' : 'Verify Key'}
+                                </button>
+                            </div>
+                            <InputError message={errors.activation_key} className="mt-2" />
+
+                            {/* Inline Messages */}
+                            {keySuccessMessage && (
+                                <div className="p-3 bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-900 rounded-xl flex items-center gap-2 text-xs text-green-700 dark:text-green-400">
+                                    <CheckCircle className="w-4 h-4 text-green-500 shrink-0" />
+                                    <span>{keySuccessMessage}</span>
+                                </div>
+                            )}
+
+                            {verificationError && (
+                                <div className="p-3 bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 rounded-xl flex items-center gap-2 text-xs text-red-600 dark:text-red-400">
+                                    <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                                    <span>{verificationError}</span>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* Laboratory Details */}
                 <div className="mb-6 pb-6 border-b border-gray-200 dark:border-gray-700">
                     <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center mb-4">
                         <Building2 className="w-5 h-5 mr-2 text-indigo-500" />
@@ -50,7 +173,6 @@ export default function Register() {
                                 value={data.lab_name}
                                 className="mt-1 block w-full"
                                 autoComplete="organization"
-                                isFocused={true}
                                 onChange={(e) => setData('lab_name', e.target.value)}
                                 required
                             />
@@ -83,6 +205,7 @@ export default function Register() {
                     </div>
                 </div>
 
+                {/* Administrator Account */}
                 <div className="mb-6">
                     <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center mb-4">
                         <User className="w-5 h-5 mr-2 text-green-500" />
@@ -197,7 +320,7 @@ export default function Register() {
                         Already registered?
                     </Link>
 
-                    <PrimaryButton className="ms-4" disabled={processing}>
+                    <PrimaryButton className="ms-4" disabled={processing || ((data.activation_key.trim().length > 0 || freeTrialDays <= 0) && !isKeyVerified)}>
                         Register Lab
                     </PrimaryButton>
                 </div>

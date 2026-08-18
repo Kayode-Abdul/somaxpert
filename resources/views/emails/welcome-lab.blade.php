@@ -48,8 +48,9 @@
 </head>
 
 <body>
-    <div className="container">
-        <div className="header">
+    <div class="container">
+        <div class="header">
+            <img src="{{ asset('somaxpert-logo-lone.png') }}" alt="somaXpert LIMS" style="height: 50px; margin-bottom: 10px;">
             <h1 style="color: #6366f1;">Welcome to Global Diagnostics LIMS!</h1>
         </div>
 
@@ -58,7 +59,7 @@
         <p>Thank you for registering <strong>{{ $labName }}</strong> on our platform. Your account has been created and
             your laboratory is now set up.</p>
 
-        <div className="details">
+        <div class="details">
             <h3 style="margin-top: 0;">Your Account Details:</h3>
             <p><strong>Laboratry:</strong> {{ $labName }}</p>
             <p><strong>Admin Email:</strong> {{ $adminEmail }}</p>
@@ -69,12 +70,12 @@
             a manual cash verification.</p>
 
         <div style="text-align: center;">
-            <a href="{{ url('/login') }}" className="button">Login to Dashboard</a>
+            <a href="{{ url('/login') }}" class="button">Login to Dashboard</a>
         </div>
 
         <p>If you have any questions, please contact our support team.</p>
 
-        <div className="footer">
+        <div class="footer">
             &copy; {{ date('Y') }} Global Diagnostics LIMS. All rights reserved.
         </div>
     </div>

@@ -16,6 +16,8 @@ class Lab extends Model
     protected $fillable = [
         'name',
         'slug',
+        'order_prefix',
+        'sample_prefix',
         'email',
         'phone',
         'address',
@@ -32,6 +34,8 @@ class Lab extends Model
         'expires_at',
         'sync_url',
         'currency',
+        'hidden_signature_departments',
+        'license_signature',
     ];
 
     protected $casts = [
@@ -41,6 +45,7 @@ class Lab extends Model
         'pdf_margin_bottom' => 'decimal:2',
         'web_margin_top' => 'decimal:2',
         'web_margin_bottom' => 'decimal:2',
+        'hidden_signature_departments' => 'array',
     ];
 
     protected $appends = ['logo_url', 'header_url', 'footer_url', 'header_base64', 'footer_base64'];
@@ -70,8 +75,38 @@ class Lab extends Model
         return $this->footer_image_path ? asset('storage/' . $this->footer_image_path) : null;
     }
 
+    /**
+     * Generate a cryptographic signature for the laboratory's expiration date.
+     */
+    public function generateLicenseSignature()
+    {
+        $payload = $this->id . '|' . ($this->expires_at ? $this->expires_at->timestamp : 'null');
+        return hash_hmac('sha256', $payload, config('app.key'));
+    }
+
+    /**
+     * Verify if the local SQLite database has been tampered with.
+     */
+    public function isSignatureValid()
+    {
+        // If there's no signature yet, and they're active, we might allow it
+        // but ideally we generate the signature during cloud sync.
+        if (empty($this->license_signature)) {
+            return false;
+        }
+        
+        return hash_equals($this->license_signature, $this->generateLicenseSignature());
+    }
+
     public function isExpired()
     {
+        // If running in the Desktop App (NativePHP), aggressively verify the signature to prevent SQLite tampering
+        if (env('NATIVEPHP_RUNNING', false)) {
+            if (!$this->isSignatureValid()) {
+                return true; // Treat as expired if tampered
+            }
+        }
+
         return $this->expires_at && $this->expires_at->isPast();
     }
 

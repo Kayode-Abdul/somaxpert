@@ -1,356 +1,433 @@
 import { PageProps } from '@/types';
 import { Head, Link } from '@inertiajs/react';
-import ApplicationLogo from '@/Components/ApplicationLogo';
+import { useState, useEffect } from 'react';
+import Dropdown from '@/Components/Dropdown';
+import {
+    Monitor,
+    Printer,
+    Cpu,
+    Smartphone,
+    Download,
+    CheckCircle,
+    Shield,
+    Database,
+    Microscope,
+    ArrowRight,
+    Sun,
+    Moon,
+    X,
+    Key,
+    User
+} from 'lucide-react';
 
-export default function Welcome({
-    auth,
-    laravelVersion,
-    phpVersion,
-}: PageProps<{ laravelVersion: string; phpVersion: string }>) {
-    const handleImageError = () => {
-        document
-            .getElementById('screenshot-container')
-            ?.classList.add('!hidden');
-        document.getElementById('docs-card')?.classList.add('!row-span-1');
-        document
-            .getElementById('docs-card-content')
-            ?.classList.add('!flex-row');
-        document.getElementById('background')?.classList.add('!hidden');
+interface SetupItem {
+    id: string;
+    title: string;
+    description: string;
+    platform: string;
+    icon: any;
+    size: string;
+    version: string;
+    releaseDate: string;
+    fileUrl: string;
+}
+
+export default function Welcome({ auth }: PageProps) {
+    const user = auth.user;
+    const [showStickyBanner, setShowStickyBanner] = useState(true);
+
+    const [theme, setTheme] = useState(
+        typeof window !== 'undefined' && localStorage.theme === 'dark' ? 'dark' : 'light'
+    );
+
+    const toggleTheme = () => {
+        const newTheme = theme === 'dark' ? 'light' : 'dark';
+        setTheme(newTheme);
+        localStorage.setItem('theme', newTheme);
+        if (newTheme === 'dark') {
+            document.documentElement.classList.add('dark');
+        } else {
+            document.documentElement.classList.remove('dark');
+        }
     };
+
+    // Apply theme on load
+    useEffect(() => {
+        if (localStorage.theme === 'dark') {
+            document.documentElement.classList.add('dark');
+        } else {
+            document.documentElement.classList.remove('dark');
+        }
+    }, []);
+
+    const setups: SetupItem[] = [
+        // {
+        //     id: 'desktop-win-x64-installer',
+        //     title: 'LIMS Desktop Client Installer (Windows)',
+        //     description: 'Standalone desktop setup installer for rapid clinical access on Windows. Supports hotkey label printing, offline specimen caching, and local scanner device interfacing.',
+        //     platform: 'Windows (x64)',
+        //     icon: Monitor,
+        //     size: '423 MB',
+        //     version: 'v1.0.0',
+        //     releaseDate: 'August 2026',
+        //     fileUrl: '/downloads/somaxpert-1.0.0-win.exe'
+        // },
+        {
+            id: 'desktop-win-x64-zip',
+            title: 'LIMS Desktop Client Archive (Windows)',
+            description: 'Standalone desktop portable archive for rapid clinical access on Windows. No installation required. Supports hotkey label printing.',
+            platform: 'Windows (x64)',
+            icon: Monitor,
+            size: '482 MB',
+            version: 'v1.0.0',
+            releaseDate: 'August 2026',
+            fileUrl: 'https://somaxpert.com/downloads/somaxpert-1.0.0-win.zip'
+        },
+        // {
+        //     id: 'desktop-mac-dmg',
+        //     title: 'LIMS Desktop Client (macOS DMG)',
+        //     description: 'Standalone desktop application image for macOS. Built for rapid clinical access, hotkey label printing, and local device interfacing.',
+        //     platform: 'macOS (Universal)',
+        //     icon: Monitor,
+        //     size: '728 MB',
+        //     version: 'v1.0.0',
+        //     releaseDate: 'August 2026',
+        //     fileUrl: '/downloads/somaxpert-1.0.0-mac.dmg'
+        // },
+        {
+            id: 'desktop-mac-zip',
+            title: 'LIMS Desktop Client (macOS ZIP)',
+            description: 'Standalone desktop compressed app for macOS. Built for rapid clinical access, hotkey label printing, and local device interfacing.',
+            platform: 'macOS (Universal)',
+            icon: Monitor,
+            size: '678 MB',
+            version: 'v1.0.0',
+            releaseDate: 'August 2026',
+            fileUrl: 'https://somaxpert.com/downloads/somaxpert-1.0.0-mac.zip'
+        },
+        // {
+        //     id: 'barcode-driver',
+        //     title: 'Thermal Barcode Driver',
+        //     description: 'Essential driver setup for thermal label printers (Zebra, TSC, Xprinter). Allows automated print triggers directly when specimen collection is registered.',
+        //     platform: 'Windows (x86/x64)',
+        //     icon: Printer,
+        //     size: '14.2 MB',
+        //     version: 'v8.6.2',
+        //     releaseDate: 'May 2026',
+        //     fileUrl: '#'
+        // },
+        // {
+        //     id: 'receipt-driver',
+        //     title: 'Thermal Receipt Driver',
+        //     description: 'Printer driver for POS-80 thermal billing printers. Used to automatically print financial invoices, receipts, and payment logs at reception counters.',
+        //     platform: 'Windows / Linux',
+        //     icon: Printer,
+        //     size: '8.5 MB',
+        //     version: 'v3.1.0',
+        //     releaseDate: 'April 2026',
+        //     fileUrl: '#'
+        // },
+        // {
+        //     id: 'analyzer-service',
+        //     title: 'Clinical Analyzer Service',
+        //     description: 'Ecosystem middleware to interface local lab analyzers (Mindray, Sysmex, Cobas, etc.) via ASTM/HL7 serial protocols, uploading results directly to the cloud LIMS.',
+        //     platform: 'Windows Service (x64)',
+        //     icon: Cpu,
+        //     size: '34.1 MB',
+        //     version: 'v1.8.9',
+        //     releaseDate: 'June 2026',
+        //     fileUrl: '#'
+        // },
+        // {
+        //     id: 'mobile-app',
+        //     title: 'Phlebotomy Companion App',
+        //     description: 'Field app for dispatch riders and phlebotomists. Allows on-site patient registration, sample barcode scanning, and instant collection logs.',
+        //     platform: 'Android (APK)',
+        //     icon: Smartphone,
+        //     size: '22.0 MB',
+        //     version: 'v1.2.4',
+        //     releaseDate: 'July 2026',
+        //     fileUrl: '#'
+        // }
+    ];
 
     return (
         <>
-            <Head title="Welcome" />
-            <div className="bg-gray-50 text-black/50 dark:bg-black dark:text-white/50">
-                <img
-                    id="background"
-                    className="absolute -left-20 top-0 max-w-[877px]"
-                    src="https://laravel.com/assets/img/welcome/background.svg"
-                />
-                <div className="relative flex min-h-screen flex-col items-center justify-center selection:bg-[#FF2D20] selection:text-white">
-                    <div className="relative w-full max-w-2xl px-6 lg:max-w-7xl">
-                        <header className="grid grid-cols-2 items-center gap-2 py-10 lg:grid-cols-3">
-                            <div className="flex lg:col-start-2 lg:justify-center">
-                                <ApplicationLogo className="h-12 w-auto lg:h-16" />
+            <Head title="LIMS Enterprise Portal & Setups" />
+
+            <div className="min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-gray-100 transition-colors duration-200">
+                {/* Navbar */}
+                <nav className="sticky top-0 z-40 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-800 transition-colors">
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                        <div className="flex h-16 justify-between items-center">
+                             <div className="flex items-center gap-3">
+                                <img src="/somaxpert-logo-lone.png" className="h-10 w-auto object-contain" alt="somaXpert Icon" />
+                                <span className="font-extrabold text-2xl tracking-wider text-gray-900 dark:text-white font-sans">
+                                    soma<span className="text-[#3e8189] dark:text-[#51cbce] font-light"><strong>X</strong>pert</span>
+                                </span>
                             </div>
-                            <nav className="-mx-3 flex flex-1 justify-end">
-                                {auth.user ? (
+
+                            <div className="flex items-center gap-4">
+                                <button
+                                    onClick={toggleTheme}
+                                    className="p-2 text-gray-500 dark:text-gray-400 hover:text-[#3e8189] dark:hover:text-[#51cbce] transition-colors rounded-lg focus:outline-none"
+                                    title="Toggle Theme"
+                                >
+                                    {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+                                </button>
+
+                                {user ? (
                                     <Link
                                         href={route('dashboard')}
-                                        className="rounded-md px-3 py-2 text-black ring-1 ring-transparent transition hover:text-black/70 focus:outline-none focus-visible:ring-[#FF2D20] dark:text-white dark:hover:text-white/80 dark:focus-visible:ring-white"
+                                        className="inline-flex items-center px-4 py-2 text-sm font-bold text-white bg-gradient-to-r from-[#3e8189] to-[#51cbce] rounded-lg hover:opacity-90 shadow-md shadow-[#3e8189]/10 hover:shadow-lg transition-all duration-150"
                                     >
-                                        Dashboard
+                                        Go to Dashboard
+                                        <ArrowRight className="ml-2 h-4 w-4" />
                                     </Link>
                                 ) : (
                                     <>
-                                        <Link
-                                            href={route('login')}
-                                            className="rounded-md px-3 py-2 text-black ring-1 ring-transparent transition hover:text-black/70 focus:outline-none focus-visible:ring-[#FF2D20] dark:text-white dark:hover:text-white/80 dark:focus-visible:ring-white"
-                                        >
-                                            Log in
-                                        </Link>
-                                        <Link
-                                            href={route('register')}
-                                            className="rounded-md px-3 py-2 text-black ring-1 ring-transparent transition hover:text-black/70 focus:outline-none focus-visible:ring-[#FF2D20] dark:text-white dark:hover:text-white/80 dark:focus-visible:ring-white"
-                                        >
-                                            Register
-                                        </Link>
+                                        {/* Desktop Links */}
+                                        <div className="hidden sm:flex items-center gap-4">
+                                            <Link
+                                                href={route('login')}
+                                                className="text-sm font-semibold text-gray-600 hover:text-[#3e8189] dark:text-gray-300 dark:hover:text-[#51cbce] transition-colors"
+                                            >
+                                                Log in
+                                            </Link>
+                                            {route().has('register') && (
+                                                <Link
+                                                    href={route('register')}
+                                                    className="inline-flex items-center px-4 py-2 text-sm font-bold text-white bg-gradient-to-r from-[#3e8189] to-[#51cbce] rounded-lg hover:opacity-90 shadow-md shadow-[#3e8189]/10 hover:shadow-lg transition-all duration-150"
+                                                >
+                                                    Register Lab
+                                                </Link>
+                                            )}
+                                        </div>
+                                        
+                                        {/* Mobile Dropdown */}
+                                        <div className="sm:hidden flex items-center">
+                                            <Dropdown>
+                                                <Dropdown.Trigger>
+                                                    <button className="p-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors rounded-lg focus:outline-none">
+                                                        <User className="h-5 w-5" />
+                                                    </button>
+                                                </Dropdown.Trigger>
+                                                <Dropdown.Content align="right" width="48">
+                                                    <Dropdown.Link href={route('login')}>Log in</Dropdown.Link>
+                                                    {route().has('register') && (
+                                                        <Dropdown.Link href={route('register')}>Register Lab</Dropdown.Link>
+                                                    )}
+                                                </Dropdown.Content>
+                                            </Dropdown>
+                                        </div>
                                     </>
                                 )}
-                            </nav>
-                        </header>
+                            </div>
+                        </div>
+                    </div>
+                </nav>
 
-                        <main className="mt-6">
-                            <div className="grid gap-6 lg:grid-cols-2 lg:gap-8">
-                                <a
-                                    href="https://laravel.com/docs"
-                                    id="docs-card"
-                                    className="flex flex-col items-start gap-6 overflow-hidden rounded-lg bg-white p-6 shadow-[0px_14px_34px_0px_rgba(0,0,0,0.08)] ring-1 ring-white/[0.05] transition duration-300 hover:text-black/70 hover:ring-black/20 focus:outline-none focus-visible:ring-[#FF2D20] md:row-span-3 lg:p-10 lg:pb-10 dark:bg-zinc-900 dark:ring-zinc-800 dark:hover:text-white/70 dark:hover:ring-zinc-700 dark:focus-visible:ring-[#FF2D20]"
+                {/* Hero Section */}
+                <header className="relative py-20 overflow-hidden bg-gradient-to-b from-[#3e8189]/10 via-transparent to-transparent dark:from-[#3e8189]/5">
+                    <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-full pointer-events-none opacity-20 dark:opacity-30">
+                        <div className="absolute top-[-20%] left-[-10%] w-[500px] h-[500px] bg-[#3e8189] rounded-full blur-[120px]"></div>
+                        <div className="absolute bottom-[-10%] right-[-10%] w-[600px] h-[600px] bg-[#51cbce] rounded-full blur-[150px]"></div>
+                    </div>
+
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
+                        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#3e8189]/15 dark:bg-[#51cbce]/10 text-[#3e8189] dark:text-[#51cbce] text-xs font-semibold mb-6">
+                            <Shield className="h-3.5 w-3.5" />
+                            Multi-Tenant LIMS Enterprise Infrastructure
+                        </div>
+                        <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-gray-900 dark:text-white tracking-tight mb-6">
+                            Connect and Power Your <br />
+                            <span className="text-[#3e8189] dark:text-[#51cbce]">Clinical Laboratory</span>
+                        </h1>
+                        <p className="max-w-3xl mx-auto text-base sm:text-lg text-gray-600 dark:text-gray-300 leading-relaxed mb-8">
+                            A unified software somaxpert built to power laboratories. Register patients, orchestrate billing, automate sample processing, and manage offline and online capacity using our desktop clients {/** and interfacing utilities */} .
+                        </p>
+
+                        <div className="flex flex-wrap justify-center gap-4">
+                            {user ? (
+                                <Link
+                                    href={route('dashboard')}
+                                    className="px-6 py-3 font-bold text-white bg-gradient-to-r from-[#3e8189] to-[#51cbce] rounded-xl hover:opacity-90 shadow-lg shadow-[#3e8189]/20 hover:scale-[1.02] transition-all duration-150"
                                 >
-                                    <div
-                                        id="screenshot-container"
-                                        className="relative flex w-full flex-1 items-stretch"
+                                    Access Lab Dashboard
+                                </Link>
+                            ) : (
+                                <>
+                                    <Link
+                                        href={route('login')}
+                                        className="px-6 py-3 font-bold text-white bg-gradient-to-r from-[#3e8189] to-[#51cbce] rounded-xl hover:opacity-90 shadow-lg shadow-[#3e8189]/20 hover:scale-[1.02] transition-all duration-150"
                                     >
-                                        <img
-                                            src="https://laravel.com/assets/img/welcome/docs-light.svg"
-                                            alt="Laravel documentation screenshot"
-                                            className="aspect-video h-full w-full flex-1 rounded-[10px] object-cover object-top drop-shadow-[0px_4px_34px_rgba(0,0,0,0.06)] dark:hidden"
-                                            onError={handleImageError}
-                                        />
-                                        <img
-                                            src="https://laravel.com/assets/img/welcome/docs-dark.svg"
-                                            alt="Laravel documentation screenshot"
-                                            className="hidden aspect-video h-full w-full flex-1 rounded-[10px] object-cover object-top drop-shadow-[0px_4px_34px_rgba(0,0,0,0.25)] dark:block"
-                                        />
-                                        <div className="absolute -bottom-16 -left-16 h-40 w-[calc(100%+8rem)] bg-gradient-to-b from-transparent via-white to-white dark:via-zinc-900 dark:to-zinc-900"></div>
-                                    </div>
-
-                                    <div className="relative flex items-center gap-6 lg:items-end">
-                                        <div
-                                            id="docs-card-content"
-                                            className="flex items-start gap-6 lg:flex-col"
+                                        Log in to Lab Portal
+                                    </Link>
+                                    {route().has('register') && (
+                                        <Link
+                                            href={route('register')}
+                                            className="px-6 py-3 font-bold text-gray-700 bg-white border border-gray-300 dark:bg-gray-900 dark:text-gray-200 dark:border-gray-700 rounded-xl hover:bg-gray-50 dark:hover:bg-gray-800 hover:scale-[1.02] transition-all duration-150"
                                         >
-                                            <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[#FF2D20]/10 sm:size-16">
-                                                <svg
-                                                    className="size-5 sm:size-6"
-                                                    xmlns="http://www.w3.org/2000/svg"
-                                                    fill="none"
-                                                    viewBox="0 0 24 24"
-                                                >
-                                                    <path
-                                                        fill="#FF2D20"
-                                                        d="M23 4a1 1 0 0 0-1.447-.894L12.224 7.77a.5.5 0 0 1-.448 0L2.447 3.106A1 1 0 0 0 1 4v13.382a1.99 1.99 0 0 0 1.105 1.79l9.448 4.728c.14.065.293.1.447.1.154-.005.306-.04.447-.105l9.453-4.724a1.99 1.99 0 0 0 1.1-1.789V4ZM3 6.023a.25.25 0 0 1 .362-.223l7.5 3.75a.251.251 0 0 1 .138.223v11.2a.25.25 0 0 1-.362.224l-7.5-3.75a.25.25 0 0 1-.138-.22V6.023Zm18 11.2a.25.25 0 0 1-.138.224l-7.5 3.75a.249.249 0 0 1-.329-.099.249.249 0 0 1-.033-.12V9.772a.251.251 0 0 1 .138-.224l7.5-3.75a.25.25 0 0 1 .362.224v11.2Z"
-                                                    />
-                                                    <path
-                                                        fill="#FF2D20"
-                                                        d="m3.55 1.893 8 4.048a1.008 1.008 0 0 0 .9 0l8-4.048a1 1 0 0 0-.9-1.785l-7.322 3.706a.506.506 0 0 1-.452 0L4.454.108a1 1 0 0 0-.9 1.785H3.55Z"
-                                                    />
-                                                </svg>
-                                            </div>
+                                            Register a New Lab
+                                        </Link>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    </div>
+                </header>
 
-                                            <div className="pt-3 sm:pt-5 lg:pt-0">
-                                                <h2 className="text-xl font-semibold text-black dark:text-white">
-                                                    Documentation
-                                                </h2>
+                {/* Downloads Section */}
+                <section className="py-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 border-t border-gray-100 dark:border-gray-900">
+                    <div className="text-center sm:text-left mb-12">
+                        <h2 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white">
+                            Download System Setups & Drivers
+                        </h2>
+                        <p className="mt-2 text-gray-600 dark:text-gray-400">
+                            Download the desktop wrappers, thermal printer setups, and integration middleware required to connect your lab hardware.
+                        </p>
+                    </div>
 
-                                                <p className="mt-4 text-sm/relaxed">
-                                                    Laravel has wonderful
-                                                    documentation covering every
-                                                    aspect of the framework.
-                                                    Whether you are a newcomer
-                                                    or have prior experience
-                                                    with Laravel, we recommend
-                                                    reading our documentation
-                                                    from beginning to end.
-                                                </p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                        {setups.map((setup) => {
+                            const IconComponent = setup.icon;
+                            return (
+                                <div
+                                    key={setup.id}
+                                    className="flex flex-col bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800/80 rounded-2xl shadow-sm hover:shadow-md hover:border-[#3e8189]/40 dark:hover:border-[#51cbce]/40 transition-all duration-200 group overflow-hidden"
+                                >
+                                    <div className="p-6 flex-1">
+                                        {/* Icon & Platform */}
+                                        <div className="flex justify-between items-start mb-4">
+                                            <div className="p-3 bg-[#3e8189]/10 dark:bg-[#51cbce]/10 text-[#3e8189] dark:text-[#51cbce] rounded-xl group-hover:bg-gradient-to-r group-hover:from-[#3e8189] group-hover:to-[#51cbce] group-hover:text-white transition-all duration-200">
+                                                <IconComponent className="h-6 w-6" />
                                             </div>
+                                            <span className="text-[10px] uppercase font-extrabold tracking-wider px-2.5 py-1 bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400 rounded-md">
+                                                {setup.platform}
+                                            </span>
                                         </div>
 
-                                        <svg
-                                            className="size-6 shrink-0 stroke-[#FF2D20]"
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
-                                            strokeWidth="1.5"
-                                        >
-                                            <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                d="M4.5 12h15m0 0l-6.75-6.75M19.5 12l-6.75 6.75"
-                                            />
-                                        </svg>
-                                    </div>
-                                </a>
-
-                                <a
-                                    href="https://laracasts.com"
-                                    className="flex items-start gap-4 rounded-lg bg-white p-6 shadow-[0px_14px_34px_0px_rgba(0,0,0,0.08)] ring-1 ring-white/[0.05] transition duration-300 hover:text-black/70 hover:ring-black/20 focus:outline-none focus-visible:ring-[#FF2D20] lg:pb-10 dark:bg-zinc-900 dark:ring-zinc-800 dark:hover:text-white/70 dark:hover:ring-zinc-700 dark:focus-visible:ring-[#FF2D20]"
-                                >
-                                    <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[#FF2D20]/10 sm:size-16">
-                                        <svg
-                                            className="size-5 sm:size-6"
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
-                                        >
-                                            <g fill="#FF2D20">
-                                                <path d="M24 8.25a.5.5 0 0 0-.5-.5H.5a.5.5 0 0 0-.5.5v12a2.5 2.5 0 0 0 2.5 2.5h19a2.5 2.5 0 0 0 2.5-2.5v-12Zm-7.765 5.868a1.221 1.221 0 0 1 0 2.264l-6.626 2.776A1.153 1.153 0 0 1 8 18.123v-5.746a1.151 1.151 0 0 1 1.609-1.035l6.626 2.776ZM19.564 1.677a.25.25 0 0 0-.177-.427H15.6a.106.106 0 0 0-.072.03l-4.54 4.543a.25.25 0 0 0 .177.427h3.783c.027 0 .054-.01.073-.03l4.543-4.543ZM22.071 1.318a.047.047 0 0 0-.045.013l-4.492 4.492a.249.249 0 0 0 .038.385.25.25 0 0 0 .14.042h5.784a.5.5 0 0 0 .5-.5v-2a2.5 2.5 0 0 0-1.925-2.432ZM13.014 1.677a.25.25 0 0 0-.178-.427H9.101a.106.106 0 0 0-.073.03l-4.54 4.543a.25.25 0 0 0 .177.427H8.4a.106.106 0 0 0 .073-.03l4.54-4.543ZM6.513 1.677a.25.25 0 0 0-.177-.427H2.5A2.5 2.5 0 0 0 0 3.75v2a.5.5 0 0 0 .5.5h1.4a.106.106 0 0 0 .073-.03l4.54-4.543Z" />
-                                            </g>
-                                        </svg>
-                                    </div>
-
-                                    <div className="pt-3 sm:pt-5">
-                                        <h2 className="text-xl font-semibold text-black dark:text-white">
-                                            Laracasts
-                                        </h2>
-
-                                        <p className="mt-4 text-sm/relaxed">
-                                            Laracasts offers thousands of video
-                                            tutorials on Laravel, PHP, and
-                                            JavaScript development. Check them
-                                            out, see for yourself, and massively
-                                            level up your development skills in
-                                            the process.
+                                        {/* Title & Desc */}
+                                        <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2">
+                                            {setup.title}
+                                        </h3>
+                                        <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
+                                            {setup.description}
                                         </p>
                                     </div>
 
-                                    <svg
-                                        className="size-6 shrink-0 self-center stroke-[#FF2D20]"
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        fill="none"
-                                        viewBox="0 0 24 24"
-                                        strokeWidth="1.5"
-                                    >
-                                        <path
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            d="M4.5 12h15m0 0l-6.75-6.75M19.5 12l-6.75 6.75"
-                                        />
-                                    </svg>
-                                </a>
+                                    {/* Footer Info */}
+                                    <div className="px-6 py-4 bg-gray-50/50 dark:bg-gray-900/30 border-t border-gray-200/60 dark:border-gray-800/50 flex items-center justify-between">
+                                        <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                                            <span className="font-semibold text-gray-700 dark:text-gray-300">{setup.version}</span>
+                                            <span className="mx-1.5">•</span>
+                                            <span>{setup.size}</span>
+                                            <span className="mx-1.5">•</span>
+                                            <span>{setup.releaseDate}</span>
+                                        </div>
 
-                                <a
-                                    href="https://laravel-news.com"
-                                    className="flex items-start gap-4 rounded-lg bg-white p-6 shadow-[0px_14px_34px_0px_rgba(0,0,0,0.08)] ring-1 ring-white/[0.05] transition duration-300 hover:text-black/70 hover:ring-black/20 focus:outline-none focus-visible:ring-[#FF2D20] lg:pb-10 dark:bg-zinc-900 dark:ring-zinc-800 dark:hover:text-white/70 dark:hover:ring-zinc-700 dark:focus-visible:ring-[#FF2D20]"
-                                >
-                                    <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[#FF2D20]/10 sm:size-16">
-                                        <svg
-                                            className="size-5 sm:size-6"
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
+                                        <a
+                                            href={setup.fileUrl}
+                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3e8189] hover:text-[#3e8189]/80 dark:text-[#51cbce] dark:hover:text-[#51cbce]/80 transition-colors"
+                                            onClick={(e) => {
+                                                if (setup.fileUrl === '#') {
+                                                    e.preventDefault();
+                                                    alert(`${setup.title} setup file is being prepared and will start downloading shortly!`);
+                                                }
+                                            }}
                                         >
-                                            <g fill="#FF2D20">
-                                                <path d="M8.75 4.5H5.5c-.69 0-1.25.56-1.25 1.25v4.75c0 .69.56 1.25 1.25 1.25h3.25c.69 0 1.25-.56 1.25-1.25V5.75c0-.69-.56-1.25-1.25-1.25Z" />
-                                                <path d="M24 10a3 3 0 0 0-3-3h-2V2.5a2 2 0 0 0-2-2H2a2 2 0 0 0-2 2V20a3.5 3.5 0 0 0 3.5 3.5h17A3.5 3.5 0 0 0 24 20V10ZM3.5 21.5A1.5 1.5 0 0 1 2 20V3a.5.5 0 0 1 .5-.5h14a.5.5 0 0 1 .5.5v17c0 .295.037.588.11.874a.5.5 0 0 1-.484.625L3.5 21.5ZM22 20a1.5 1.5 0 1 1-3 0V9.5a.5.5 0 0 1 .5-.5H21a1 1 0 0 1 1 1v10Z" />
-                                                <path d="M12.751 6.047h2a.75.75 0 0 1 .75.75v.5a.75.75 0 0 1-.75.75h-2A.75.75 0 0 1 12 7.3v-.5a.75.75 0 0 1 .751-.753ZM12.751 10.047h2a.75.75 0 0 1 .75.75v.5a.75.75 0 0 1-.75.75h-2A.75.75 0 0 1 12 11.3v-.5a.75.75 0 0 1 .751-.753ZM4.751 14.047h10a.75.75 0 0 1 .75.75v.5a.75.75 0 0 1-.75.75h-10A.75.75 0 0 1 4 15.3v-.5a.75.75 0 0 1 .751-.753ZM4.75 18.047h7.5a.75.75 0 0 1 .75.75v.5a.75.75 0 0 1-.75.75h-7.5A.75.75 0 0 1 4 19.3v-.5a.75.75 0 0 1 .75-.753Z" />
-                                            </g>
-                                        </svg>
-                                    </div>
-
-                                    <div className="pt-3 sm:pt-5">
-                                        <h2 className="text-xl font-semibold text-black dark:text-white">
-                                            Laravel News
-                                        </h2>
-
-                                        <p className="mt-4 text-sm/relaxed">
-                                            Laravel News is a community driven
-                                            portal and newsletter aggregating
-                                            all of the latest and most important
-                                            news in the Laravel ecosystem,
-                                            including new package releases and
-                                            tutorials.
-                                        </p>
-                                    </div>
-
-                                    <svg
-                                        className="size-6 shrink-0 self-center stroke-[#FF2D20]"
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        fill="none"
-                                        viewBox="0 0 24 24"
-                                        strokeWidth="1.5"
-                                    >
-                                        <path
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                            d="M4.5 12h15m0 0l-6.75-6.75M19.5 12l-6.75 6.75"
-                                        />
-                                    </svg>
-                                </a>
-
-                                <div className="flex items-start gap-4 rounded-lg bg-white p-6 shadow-[0px_14px_34px_0px_rgba(0,0,0,0.08)] ring-1 ring-white/[0.05] lg:pb-10 dark:bg-zinc-900 dark:ring-zinc-800">
-                                    <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[#FF2D20]/10 sm:size-16">
-                                        <svg
-                                            className="size-5 sm:size-6"
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            fill="none"
-                                            viewBox="0 0 24 24"
-                                        >
-                                            <g fill="#FF2D20">
-                                                <path d="M16.597 12.635a.247.247 0 0 0-.08-.237 2.234 2.234 0 0 1-.769-1.68c.001-.195.03-.39.084-.578a.25.25 0 0 0-.09-.267 8.8 8.8 0 0 0-4.826-1.66.25.25 0 0 0-.268.181 2.5 2.5 0 0 1-2.4 1.824.045.045 0 0 0-.045.037 12.255 12.255 0 0 0-.093 3.86.251.251 0 0 0 .208.214c2.22.366 4.367 1.08 6.362 2.118a.252.252 0 0 0 .32-.079 10.09 10.09 0 0 0 1.597-3.733ZM13.616 17.968a.25.25 0 0 0-.063-.407A19.697 19.697 0 0 0 8.91 15.98a.25.25 0 0 0-.287.325c.151.455.334.898.548 1.328.437.827.981 1.594 1.619 2.28a.249.249 0 0 0 .32.044 29.13 29.13 0 0 0 2.506-1.99ZM6.303 14.105a.25.25 0 0 0 .265-.274 13.048 13.048 0 0 1 .205-4.045.062.062 0 0 0-.022-.07 2.5 2.5 0 0 1-.777-.982.25.25 0 0 0-.271-.149 11 11 0 0 0-5.6 2.815.255.255 0 0 0-.075.163c-.008.135-.02.27-.02.406.002.8.084 1.598.246 2.381a.25.25 0 0 0 .303.193 19.924 19.924 0 0 1 5.746-.438ZM9.228 20.914a.25.25 0 0 0 .1-.393 11.53 11.53 0 0 1-1.5-2.22 12.238 12.238 0 0 1-.91-2.465.248.248 0 0 0-.22-.187 18.876 18.876 0 0 0-5.69.33.249.249 0 0 0-.179.336c.838 2.142 2.272 4 4.132 5.353a.254.254 0 0 0 .15.048c1.41-.01 2.807-.282 4.117-.802ZM18.93 12.957l-.005-.008a.25.25 0 0 0-.268-.082 2.21 2.21 0 0 1-.41.081.25.25 0 0 0-.217.2c-.582 2.66-2.127 5.35-5.75 7.843a.248.248 0 0 0-.09.299.25.25 0 0 0 .065.091 28.703 28.703 0 0 0 2.662 2.12.246.246 0 0 0 .209.037c2.579-.701 4.85-2.242 6.456-4.378a.25.25 0 0 0 .048-.189 13.51 13.51 0 0 0-2.7-6.014ZM5.702 7.058a.254.254 0 0 0 .2-.165A2.488 2.488 0 0 1 7.98 5.245a.093.093 0 0 0 .078-.062 19.734 19.734 0 0 1 3.055-4.74.25.25 0 0 0-.21-.41 12.009 12.009 0 0 0-10.4 8.558.25.25 0 0 0 .373.281 12.912 12.912 0 0 1 4.826-1.814ZM10.773 22.052a.25.25 0 0 0-.28-.046c-.758.356-1.55.635-2.365.833a.25.25 0 0 0-.022.48c1.252.43 2.568.65 3.893.65.1 0 .2 0 .3-.008a.25.25 0 0 0 .147-.444c-.526-.424-1.1-.917-1.673-1.465ZM18.744 8.436a.249.249 0 0 0 .15.228 2.246 2.246 0 0 1 1.352 2.054c0 .337-.08.67-.23.972a.25.25 0 0 0 .042.28l.007.009a15.016 15.016 0 0 1 2.52 4.6.25.25 0 0 0 .37.132.25.25 0 0 0 .096-.114c.623-1.464.944-3.039.945-4.63a12.005 12.005 0 0 0-5.78-10.258.25.25 0 0 0-.373.274c.547 2.109.85 4.274.901 6.453ZM9.61 5.38a.25.25 0 0 0 .08.31c.34.24.616.561.8.935a.25.25 0 0 0 .3.127.631.631 0 0 1 .206-.034c2.054.078 4.036.772 5.69 1.991a.251.251 0 0 0 .267.024c.046-.024.093-.047.141-.067a.25.25 0 0 0 .151-.23A29.98 29.98 0 0 0 15.957.764a.25.25 0 0 0-.16-.164 11.924 11.924 0 0 0-2.21-.518.252.252 0 0 0-.215.076A22.456 22.456 0 0 0 9.61 5.38Z" />
-                                            </g>
-                                        </svg>
-                                    </div>
-
-                                    <div className="pt-3 sm:pt-5">
-                                        <h2 className="text-xl font-semibold text-black dark:text-white">
-                                            Vibrant Ecosystem
-                                        </h2>
-
-                                        <p className="mt-4 text-sm/relaxed">
-                                            Laravel's robust library of
-                                            first-party tools and libraries,
-                                            such as{' '}
-                                            <a
-                                                href="https://forge.laravel.com"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white dark:focus-visible:ring-[#FF2D20]"
-                                            >
-                                                Forge
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://vapor.laravel.com"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Vapor
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://nova.laravel.com"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Nova
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://envoyer.io"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Envoyer
-                                            </a>
-                                            , and{' '}
-                                            <a
-                                                href="https://herd.laravel.com"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Herd
-                                            </a>{' '}
-                                            help you take your projects to the
-                                            next level. Pair them with powerful
-                                            open source libraries like{' '}
-                                            <a
-                                                href="https://laravel.com/docs/billing"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Cashier
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://laravel.com/docs/dusk"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Dusk
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://laravel.com/docs/broadcasting"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Echo
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://laravel.com/docs/horizon"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Horizon
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://laravel.com/docs/sanctum"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Sanctum
-                                            </a>
-                                            ,{' '}
-                                            <a
-                                                href="https://laravel.com/docs/telescope"
-                                                className="rounded-sm underline hover:text-black focus:outline-none focus-visible:ring-1 focus-visible:ring-[#FF2D20] dark:hover:text-white"
-                                            >
-                                                Telescope
-                                            </a>
-                                            , and more.
-                                        </p>
+                                            <Download className="h-4 w-4 animate-bounce" />
+                                            Download
+                                        </a>
                                     </div>
                                 </div>
-                            </div>
-                        </main>
-
-                        <footer className="py-16 text-center text-sm text-black dark:text-white/70">
-                            Laravel v{laravelVersion} (PHP v{phpVersion})
-                        </footer>
+                            );
+                        })}
                     </div>
-                </div>
+                </section>
+
+                {/* Ecosystem Features */}
+                <section className="py-16 bg-white dark:bg-gray-900/30 border-t border-gray-100 dark:border-gray-900">
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                        <div className="text-center mb-12">
+                            <h2 className="text-2xl sm:text-3xl font-black text-gray-900 dark:text-white">
+                                Why Connect With somaXpert LIMS?
+                            </h2>
+                            <p className="mt-2 text-gray-600 dark:text-gray-400">
+                                Built specifically for advanced labs, our integrations bring cloud management and local device execution together.
+                            </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
+                            <div className="p-6 bg-gray-50/50 dark:bg-gray-900/40 border dark:border-gray-800 rounded-2xl">
+                                <Database className="h-6 w-6 text-[#3e8189] dark:text-[#51cbce] mb-4" />
+                                <h4 className="text-md font-bold mb-2">Isolated Tenancy</h4>
+                                <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                                    Every lab runs on its own isolated space. Your data, pricing matrices, HMO contracts, and patients are securely protected.
+                                </p>
+                            </div>
+                            <div className="p-6 bg-gray-50/50 dark:bg-gray-900/40 border dark:border-gray-800 rounded-2xl">
+                                <Printer className="h-6 w-6 text-[#3e8189] dark:text-[#51cbce] mb-4" />
+                                <h4 className="text-md font-bold mb-2">Barcode Automation</h4>
+                                <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                                    Print barcode labels at sample collection. Generate QRcode for result verification .
+                                </p>
+                            </div>
+                            <div className="p-6 bg-gray-50/50 dark:bg-gray-900/40 border dark:border-gray-800 rounded-2xl">
+                                <Cpu className="h-6 w-6 text-[#3e8189] dark:text-[#51cbce] mb-4" />
+                                <h4 className="text-md font-bold mb-2">Sharable Result</h4>
+                                <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                                    All Invoice and Results generated can be downloaded, printed, and shared.
+                                </p>
+                            </div>
+                            <div className="p-6 bg-gray-50/50 dark:bg-gray-900/40 border dark:border-gray-800 rounded-2xl">
+                                <CheckCircle className="h-6 w-6 text-[#3e8189] dark:text-[#51cbce] mb-4" />
+                                <h4 className="text-md font-bold mb-2">Pathologist Signoff</h4>
+                                <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
+                                    Verified results are stamped with pathologist digital signatures and sent directly to hospitals, patients, or HMO portals.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* Footer */}
+                <footer className="bg-white dark:bg-gray-950 border-t border-gray-200 dark:border-gray-900 py-12">
+                    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                        <p>© {new Date().getFullYear()} Somaxpert Enterprise Laboratory Information Management System. All rights reserved.</p>
+                        <p className="mt-2 text-xs text-gray-400 dark:text-gray-600">
+                            Powering secure multi-tenant diagnostic clinics.
+                        </p>
+                    </div>
+                </footer>
+
+                {/* Floating Sticky Activation Key CTA */}
+                {showStickyBanner && (
+                    <div className="fixed bottom-6 right-6 z-50 max-w-sm w-full sm:w-auto hover:scale-[1.02] active:scale-[0.98] transition-all duration-300">
+                        <div className="bg-gradient-to-r from-[#3e8189] to-[#51cbce] p-4 pr-12 rounded-2xl shadow-xl shadow-[#3e8189]/30 text-white relative flex items-center gap-3 border border-white/10">
+                            <div className="h-10 w-10 bg-white/15 rounded-xl flex items-center justify-center shrink-0">
+                                <Key className="h-5 w-5 text-white" />
+                            </div>
+                            <div>
+                                <h4 className="text-xs font-extrabold uppercase tracking-wider text-white/80">Need Subscription Key?</h4>
+                                <Link
+                                    href={route('purchase-key.show')}
+                                    className="text-sm font-black text-white hover:underline flex items-center gap-1 mt-0.5"
+                                >
+                                    Buy Your Activation Key
+                                    <ArrowRight className="h-4 w-4" />
+                                </Link>
+                            </div>
+                            <button
+                                onClick={() => setShowStickyBanner(false)}
+                                className="absolute top-3 right-3 p-1 text-white/60 hover:text-white rounded-lg transition-colors"
+                                title="Dismiss"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
         </>
     );

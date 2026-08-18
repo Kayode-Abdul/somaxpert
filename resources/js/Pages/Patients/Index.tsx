@@ -67,7 +67,7 @@ export default function Index({ auth, patients, filters, classifications, hospit
     hmos: MetadataItem[]
 }>) {
     const { data, setData, post, processing, errors, reset } = useForm({
-        patient_type: 'walk-in',
+        patient_type: '',
         patient_classification_id: '' as string | number,
         hospital_id: '' as string | number,
         doctor_id: '' as string | number,
@@ -77,6 +77,7 @@ export default function Index({ auth, patients, filters, classifications, hospit
         first_name: '',
         last_name: '',
         phone: '',
+        guardian_phone: '',
         sex: '',
         date_of_birth: '',
         age_years: '' as string | number,
@@ -99,6 +100,18 @@ export default function Index({ auth, patients, filters, classifications, hospit
             const newData = { ...prevData, [field]: value };
             if (newData.age_years || newData.age_months || newData.age_weeks) {
                 newData.date_of_birth = calculateDob(newData.age_years || 0, newData.age_months || 0, newData.age_weeks || 0);
+            }
+            
+            const yrs = newData.age_years ? parseInt(newData.age_years.toString()) : 0;
+            const mths = newData.age_months ? parseInt(newData.age_months.toString()) : 0;
+            const wks = newData.age_weeks ? parseInt(newData.age_weeks.toString()) : 0;
+
+            if (newData.age_years !== '' && newData.age_years !== null && newData.age_years !== undefined) {
+                newData.age_group = yrs < 18 ? 'Child' : 'Adult';
+            } else if (mths > 0 || wks > 0) {
+                newData.age_group = 'Child';
+            } else {
+                newData.age_group = '';
             }
             return newData;
         });
@@ -153,26 +166,18 @@ export default function Index({ auth, patients, filters, classifications, hospit
                                 </h3>
                                 <form onSubmit={submit} className="space-y-4">
                                     <div>
-                                        <InputLabel htmlFor="patient_classification_id" value="Classification *" />
+                                        <InputLabel htmlFor="patient_type" value="Patient Type *" />
                                         <select
-                                            id="patient_classification_id"
+                                            id="patient_type"
                                             className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm text-sm"
-                                            value={data.patient_classification_id}
-                                            onChange={(e) => {
-                                                const id = e.target.value;
-                                                setData('patient_classification_id', id);
-                                                const selected = classifications.find(c => c.id.toString() === id);
-                                                if (selected) {
-                                                    const name = selected.name.toLowerCase();
-                                                    if (name.includes('hmo')) setData('patient_type', 'hmo');
-                                                    else if (name.includes('referred')) setData('patient_type', 'referred');
-                                                    else setData('patient_type', 'walk-in');
-                                                }
-                                            }}
+                                            value={data.patient_type}
+                                            onChange={(e) => setData('patient_type', e.target.value)}
                                             required
                                         >
                                             <option value="">Select</option>
-                                            {classifications.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                            <option value="walk-in">Walk-in</option>
+                                            <option value="referred">Doctor Referred</option>
+                                            <option value="hmo">HMO</option>
                                         </select>
                                     </div>
 
@@ -224,6 +229,20 @@ export default function Index({ auth, patients, filters, classifications, hospit
                                             </select>
                                         </div>
                                     </div>
+
+                                    {data.age_group === 'Child' && (
+                                        <div className="animate-in fade-in slide-in-from-top-2">
+                                            <InputLabel htmlFor="guardian_phone" value="Guardian Phone Number *" />
+                                            <TextInput
+                                                id="guardian_phone"
+                                                className="mt-1 block w-full text-sm"
+                                                value={data.guardian_phone}
+                                                onChange={(e) => setData('guardian_phone', e.target.value)}
+                                                required={data.age_group === 'Child'}
+                                            />
+                                            <InputError message={errors.guardian_phone} className="mt-2" />
+                                        </div>
+                                    )}
 
                                     <div>
                                         <InputLabel value="Age (Years / Months / Weeks)" />

@@ -46,7 +46,7 @@ export default function Dashboard({ auth, stats, pendingLabs, recentLabs }: Page
     return (
         <AuthenticatedLayout
             header={<h2 className="font-semibold text-xl text-gray-800 dark:text-gray-200 leading-tight flex items-center gap-2">
-                <ShieldCheck className="w-6 h-6 text-indigo-500" />
+                <ShieldCheck className="w-6 h-6 text-brand-500" />
                 Super Admin Dashboard
             </h2>}
         >
@@ -56,7 +56,7 @@ export default function Dashboard({ auth, stats, pendingLabs, recentLabs }: Page
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-8">
                     {/* Stats Grid */}
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                        <StatCard icon={<Building2 />} label="Total Laboratories" value={stats.total_labs} color="indigo" />
+                        <StatCard icon={<Building2 />} label="Total Laboratories" value={stats.total_labs} color="brand" />
                         <StatCard icon={<CheckCircle2 />} label="Active Labs" value={stats.active_labs} color="emerald" />
                         <StatCard icon={<Clock />} label="Pending Verification" value={stats.pending_labs} color="amber" />
                         <StatCard icon={<Users />} label="Total Platform Users" value={stats.total_users} color="blue" />
@@ -101,7 +101,7 @@ export default function Dashboard({ auth, stats, pendingLabs, recentLabs }: Page
                             <div className="bg-white dark:bg-gray-800 shadow sm:rounded-lg overflow-hidden">
                                 <div className="p-6">
                                     <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2 mb-4">
-                                        <Microscope className="w-5 h-5 text-indigo-500" />
+                                        <Microscope className="w-5 h-5 text-brand-500" />
                                         Recently Added Laboratories
                                     </h3>
                                     <div className="overflow-x-auto">
@@ -123,7 +123,7 @@ export default function Dashboard({ auth, stats, pendingLabs, recentLabs }: Page
                                                             </span>
                                                         </td>
                                                         <td className="py-3 px-2 text-right">
-                                                            <Link href={route('super-admin.labs.index')} className="text-indigo-500 hover:text-indigo-600">
+                                                            <Link href={route('super-admin.labs.index')} className="text-brand-500 hover:text-brand-600">
                                                                 Manage
                                                             </Link>
                                                         </td>
@@ -138,7 +138,7 @@ export default function Dashboard({ auth, stats, pendingLabs, recentLabs }: Page
 
                         {/* Quick Links / Resource Access */}
                         <div className="space-y-6">
-                            <div className="bg-indigo-600 rounded-lg p-6 text-white shadow-lg overflow-hidden relative">
+                            <div className="bg-brand-500 rounded-lg p-6 text-white shadow-lg overflow-hidden relative">
                                 <ShieldCheck className="absolute -right-4 -bottom-4 w-32 h-32 opacity-10" />
                                 <h3 className="text-lg font-bold mb-2">Management Tools</h3>
                                 <div className="space-y-2 relative z-10">
@@ -174,7 +174,7 @@ export default function Dashboard({ auth, stats, pendingLabs, recentLabs }: Page
                             id="duration_months"
                             value={data.duration_months}
                             onChange={(e) => setData('duration_months', parseInt(e.target.value))}
-                            className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
+                            className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-brand-500 dark:focus:border-brand-400 focus:ring-brand-500 dark:focus:ring-brand-400 rounded-md shadow-sm"
                         >
                             <option value={1}>1 Month</option>
                             <option value={3}>3 Months</option>
@@ -201,7 +201,7 @@ export default function Dashboard({ auth, stats, pendingLabs, recentLabs }: Page
 
 function StatCard({ icon, label, value, color }: { icon: React.ReactNode; label: string; value: number; color: string }) {
     const colorClasses: Record<string, string> = {
-        indigo: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-900/20 dark:text-indigo-400',
+        brand: 'bg-brand-50 text-brand-500 dark:bg-brand-900/20 dark:text-brand-400',
         emerald: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400',
         amber: 'bg-amber-50 text-amber-600 dark:bg-amber-900/20 dark:text-amber-400',
         blue: 'bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400',

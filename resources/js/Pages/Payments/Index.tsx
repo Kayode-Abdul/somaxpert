@@ -26,28 +26,22 @@ import InputError from '@/Components/InputError';
 import { formatDate } from '@/Utils/dateUtils';
 
 interface Payment {
-    id: number;
+    id: number; // Might be undefined since it's grouped, use payment_id as key
     payment_id: string;
-    test_order_id: number;
     amount_paid: number;
     payment_method: string;
     payment_date: string;
     notes: string | null;
     created_at: string;
-    test_order: {
-        order_number: string;
-        price: number;
-        amount_paid: number;
-        payment_status: 'pending' | 'partial' | 'paid';
-        patient: {
-            first_name: string;
-            last_name: string;
-        };
-        test: {
-            test_name: string;
-        };
+    order_number: string;
+    patient?: {
+        first_name: string;
+        last_name: string;
     };
-    processed_by: {
+    tests?: Array<{
+        test_name: string;
+    }>;
+    processedBy: {
         first_name: string;
         last_name: string;
     };
@@ -69,14 +63,16 @@ interface Stats {
 export default function Index({ auth, payments, stats, filters }: PageProps<{
     payments: PaginatedPayments;
     stats: Stats;
-    filters: { search?: string };
+    filters: { search?: string, start_date?: string, end_date?: string };
 }>) {
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
+    const [startDate, setStartDate] = useState(filters.start_date || '');
+    const [endDate, setEndDate] = useState(filters.end_date || '');
     const [showingDetails, setShowingDetails] = useState<Payment | null>(null);
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
-        router.get(route('payments.index'), { search: searchTerm }, { preserveState: true });
+        router.get(route('payments.index'), { search: searchTerm, start_date: startDate, end_date: endDate }, { preserveState: true });
     };
 
     const deletePayment = (id: number) => {
@@ -102,47 +98,47 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-6">
                     {/* Summary Cards */}
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
-                            <div className="flex items-center justify-between mb-2">
-                                <DollarSign className="h-5 w-5 text-green-500" />
-                                <span className="text-xs font-bold text-gray-400 uppercase">Total Collected</span>
+                            <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
+                                <div className="flex items-center justify-between mb-2">
+                                    <DollarSign className="h-5 w-5 text-green-500" />
+                                    <span className="text-xs font-bold text-gray-400 uppercase">Total Collected</span>
+                                </div>
+                                <div className="text-2xl font-black text-gray-900 dark:text-white">
+                                    {formatCurrency(stats.total_collected)}
+                                </div>
                             </div>
-                            <div className="text-2xl font-black text-gray-900 dark:text-white">
-                                {formatCurrency(stats.total_collected)}
+                            <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
+                                <div className="flex items-center justify-between mb-2">
+                                    <Clock className="h-5 w-5 text-yellow-500" />
+                                    <span className="text-xs font-bold text-gray-400 uppercase">Total Pending</span>
+                                </div>
+                                <div className="text-2xl font-black text-gray-900 dark:text-white">
+                                    {formatCurrency(stats.total_pending)}
+                                </div>
+                            </div>
+                            <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
+                                <div className="flex items-center justify-between mb-2">
+                                    <CheckCircle className="h-5 w-5 text-brand-500" />
+                                    <span className="text-xs font-bold text-gray-400 uppercase">Paid Orders</span>
+                                </div>
+                                <div className="text-2xl font-black text-gray-900 dark:text-white">
+                                    {stats.completed_orders}
+                                </div>
+                            </div>
+                            <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
+                                <div className="flex items-center justify-between mb-2">
+                                    <TrendingUp className="h-5 w-5 text-blue-500" />
+                                    <span className="text-xs font-bold text-gray-400 uppercase">Partial Payments</span>
+                                </div>
+                                <div className="text-2xl font-black text-gray-900 dark:text-white">
+                                    {stats.partial_orders}
+                                </div>
                             </div>
                         </div>
-                        <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
-                            <div className="flex items-center justify-between mb-2">
-                                <Clock className="h-5 w-5 text-yellow-500" />
-                                <span className="text-xs font-bold text-gray-400 uppercase">Total Pending</span>
-                            </div>
-                            <div className="text-2xl font-black text-gray-900 dark:text-white">
-                                {formatCurrency(stats.total_pending)}
-                            </div>
-                        </div>
-                        <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
-                            <div className="flex items-center justify-between mb-2">
-                                <CheckCircle className="h-5 w-5 text-indigo-500" />
-                                <span className="text-xs font-bold text-gray-400 uppercase">Paid Orders</span>
-                            </div>
-                            <div className="text-2xl font-black text-gray-900 dark:text-white">
-                                {stats.completed_orders}
-                            </div>
-                        </div>
-                        <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
-                            <div className="flex items-center justify-between mb-2">
-                                <TrendingUp className="h-5 w-5 text-blue-500" />
-                                <span className="text-xs font-bold text-gray-400 uppercase">Partial Payments</span>
-                            </div>
-                            <div className="text-2xl font-black text-gray-900 dark:text-white">
-                                {stats.partial_orders}
-                            </div>
-                        </div>
-                    </div>
 
                     <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
-                        <div className="flex items-center space-x-4 flex-1 w-full max-w-md">
-                            <form onSubmit={handleSearch} className="relative w-full">
+                        <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-4 w-full">
+                            <div className="relative flex-1 min-w-[200px]">
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                                 <TextInput
                                     className="pl-10 w-full"
@@ -150,8 +146,24 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                     value={searchTerm}
                                     onChange={(e) => setSearchTerm(e.target.value)}
                                 />
-                            </form>
-                        </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <TextInput
+                                    type="date"
+                                    value={startDate}
+                                    onChange={(e) => setStartDate(e.target.value)}
+                                    className="text-sm"
+                                />
+                                <span className="text-gray-500">to</span>
+                                <TextInput
+                                    type="date"
+                                    value={endDate}
+                                    onChange={(e) => setEndDate(e.target.value)}
+                                    className="text-sm"
+                                />
+                            </div>
+                            <PrimaryButton type="submit">Filter</PrimaryButton>
+                        </form>
                     </div>
 
                     <div className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border dark:border-gray-700 overflow-x-auto">
@@ -168,19 +180,21 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                                {payments.data.map((payment) => (
-                                    <tr key={payment.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors group">
+                                {payments.data.map((payment, idx) => (
+                                    <tr key={payment.payment_id || idx} className="hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors group">
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            <div className="font-mono text-sm font-bold text-indigo-600 dark:text-indigo-400">
+                                            <div className="font-mono text-sm font-bold text-brand-500 dark:text-brand-400">
                                                 {payment.payment_id}
                                             </div>
-                                            <div className="text-[10px] text-gray-500">Ref: {payment.test_order?.order_number || 'N/A'}</div>
+                                            <div className="text-[10px] text-gray-500">Ref: {payment.order_number || 'N/A'}</div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                                                {payment.test_order?.patient?.first_name || 'Unknown'} {payment.test_order?.patient?.last_name || ''}
+                                                {payment.patient?.first_name || 'Unknown'} {payment.patient?.last_name || ''}
                                             </div>
-                                            <div className="text-[10px] text-gray-500">{payment.test_order?.test?.test_name || 'N/A'}</div>
+                                            <div className="text-[10px] text-gray-500 truncate max-w-[200px]">
+                                                {payment.tests?.map(t => t.test_name).join(', ') || 'N/A'}
+                                            </div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-sm font-black text-green-600">
                                             {formatCurrency(payment.amount_paid)}
@@ -192,9 +206,8 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                             </span>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
-                                            <span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase ${payment.test_order?.payment_status === 'paid' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
-                                                }`}>
-                                                {payment.test_order?.payment_status || 'Unknown'}
+                                            <span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase bg-gray-100 text-gray-800`}>
+                                                Batch Pymt
                                             </span>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-500">
@@ -204,7 +217,7 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                             <div className="flex justify-end gap-1">
                                                 <button
                                                     onClick={() => setShowingDetails(payment)}
-                                                    className="p-1.5 rounded hover:bg-white dark:hover:bg-gray-700 text-gray-400 hover:text-indigo-600"
+                                                    className="p-1.5 rounded hover:bg-white dark:hover:bg-gray-700 text-gray-400 hover:text-brand-500"
                                                 >
                                                     <Eye className="h-4 w-4" />
                                                 </button>
@@ -227,75 +240,147 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                             </div>
                         )}
                     </div>
+                    
+                    {/* Render Pagination component here */}
+                    <div className="flex justify-center mt-4 pb-4">
+                        <nav className="relative z-0 inline-flex rounded-md shadow-sm -space-x-px">
+                            {payments.links.map((link, idx) => (
+                                <a
+                                    key={idx}
+                                    href={link.url || '#'}
+                                    className={`relative inline-flex items-center px-4 py-2 border text-sm font-medium ${
+                                        link.active
+                                            ? 'z-10 bg-brand-50 border-brand-500 text-brand-500'
+                                            : 'bg-white border-gray-300 text-gray-500 hover:bg-gray-50'
+                                    } ${!link.url ? 'opacity-50 cursor-not-allowed' : ''}`}
+                                    dangerouslySetInnerHTML={{ __html: link.label }}
+                                />
+                            ))}
+                        </nav>
+                    </div>
                 </div>
             </div>
 
             {/* Details Modal */}
             <Modal show={showingDetails !== null} onClose={() => setShowingDetails(null)}>
-                <div className="p-6">
-                    <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-6 flex items-center">
-                        <Receipt className="mr-2 h-5 w-5 text-indigo-500" />
+                <style>
+                    {`
+                    @media print {
+                        @page {
+                            margin: 0;
+                            size: 80mm auto;
+                        }
+                        
+                        /* Hide the main app background */
+                        #app {
+                            display: none !important;
+                        }
+                        
+                        /* Reset the modal container so it prints correctly */
+                        #modal {
+                            position: static !important;
+                            display: block !important;
+                            background: transparent !important;
+                            padding: 0 !important;
+                            margin: 0 !important;
+                        }
+
+                        /* Hide the modal backdrop (first child) */
+                        #modal > div:first-child {
+                            display: none !important;
+                        }
+
+                        /* Reset the modal panel wrapper */
+                        #modal .max-h-\\[90vh\\] {
+                            max-height: none !important;
+                            overflow: visible !important;
+                            box-shadow: none !important;
+                            border-radius: 0 !important;
+                            margin: 0 !important;
+                            padding: 0 !important;
+                            width: 100% !important;
+                            max-width: none !important;
+                        }
+
+                        #printable-receipt {
+                            width: 100% !important;
+                            max-width: 80mm !important;
+                            margin: 0 auto !important;
+                            padding: 8mm 4mm !important;
+                            background: white !important;
+                            color: black !important;
+                            font-family: monospace, sans-serif !important;
+                        }
+                    }
+                    `}
+                </style>
+                <div id="printable-receipt" className="p-6 print:p-0 print:text-black print:bg-white print:w-full print:max-w-[80mm] print:mx-auto">
+                    
+                    {/* Print-only Lab Header */}
+                    <div className="hidden print:block text-center mb-4 border-b border-dashed border-black pb-4">
+                        <div className="font-black text-sm uppercase">{auth?.user?.lab?.name || 'Laboratory'}</div>
+                        <div className="text-[11px] mt-1">{auth?.user?.lab?.address}</div>
+                        <div className="text-[11px]">{auth?.user?.lab?.phone}</div>
+                        <div className="text-[12px] mt-2 font-bold uppercase tracking-widest">Payment Receipt</div>
+                    </div>
+
+                    <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-6 flex items-center print:hidden">
+                        <Receipt className="mr-2 h-5 w-5 text-brand-500" />
                         Transaction Receipt: {showingDetails?.payment_id}
                     </h2>
+                    
+                    <div className="hidden print:flex justify-between items-center text-[10px] font-bold mb-4">
+                        <span>Receipt No:</span>
+                        <span>{showingDetails?.payment_id}</span>
+                    </div>
 
-                    <div className="space-y-6">
-                        <div className="bg-gray-50 dark:bg-gray-900/50 p-6 rounded-xl border border-dashed dark:border-gray-700">
-                            <div className="flex justify-between items-start mb-6 pb-6 border-b border-dashed dark:border-gray-700">
+                    <div className="space-y-6 print:space-y-3">
+                        <div className="bg-gray-50 dark:bg-gray-900/50 p-6 rounded-xl border border-dashed dark:border-gray-700 print:bg-transparent print:p-0 print:border-none print:rounded-none">
+                            <div className="flex justify-between items-start mb-6 pb-6 border-b border-dashed dark:border-gray-700 print:mb-3 print:pb-3 print:border-black">
                                 <div>
-                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1">Patient Name</div>
-                                    <div className="text-lg font-black text-gray-900 dark:text-white uppercase">
-                                        {showingDetails?.test_order.patient.first_name} {showingDetails?.test_order.patient.last_name}
+                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1 print:text-black print:text-[10px]">Patient Name</div>
+                                    <div className="text-lg font-black text-gray-900 dark:text-white uppercase print:text-sm print:text-black">
+                                        {showingDetails?.patient?.first_name} {showingDetails?.patient?.last_name}
                                     </div>
                                 </div>
                                 <div className="text-right">
-                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1">Date Paid</div>
-                                    <div className="text-sm font-bold text-gray-800 dark:text-gray-200">
-                                        {showingDetails && new Date(showingDetails.payment_date).toLocaleString()}
+                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1 print:text-black print:text-[10px]">Date Paid</div>
+                                    <div className="text-sm font-bold text-gray-800 dark:text-gray-200 print:text-[11px] print:text-black">
+                                        {showingDetails && new Date(showingDetails.payment_date).toLocaleDateString()}
                                     </div>
                                 </div>
                             </div>
 
-                            <div className="space-y-4">
-                                <div className="flex justify-between items-center bg-white dark:bg-gray-800 p-3 rounded-lg border dark:border-gray-700">
-                                    <span className="text-sm font-bold text-gray-500">Service rendered:</span>
-                                    <span className="text-sm font-black text-gray-800 dark:text-gray-100">{showingDetails?.test_order.test.test_name}</span>
-                                </div>
-                                <div className="flex justify-between items-center bg-white dark:bg-gray-800 p-3 rounded-lg border dark:border-gray-700">
-                                    <span className="text-sm font-bold text-gray-500">Order Total:</span>
-                                    <span className="text-sm font-black text-indigo-600">{showingDetails && formatCurrency(Number(showingDetails.test_order.price))}</span>
-                                </div>
-                                <div className="flex justify-between items-center bg-green-50 dark:bg-green-900/20 p-4 rounded-lg border border-green-100 dark:border-green-800">
-                                    <span className="text-sm font-black text-green-800 dark:text-green-300 uppercase">Amount Paid:</span>
-                                    <span className="text-xl font-black text-green-600">{showingDetails && formatCurrency(Number(showingDetails.amount_paid))}</span>
-                                </div>
-                                <div className="flex justify-between items-center p-3">
-                                    <span className="text-sm font-bold text-gray-500 uppercase">Remaining Balance:</span>
-                                    <span className={`text-sm font-black ${showingDetails && (Number(showingDetails.test_order.price) - Number(showingDetails.test_order.amount_paid)) > 0 ? 'text-red-500' : 'text-gray-400'}`}>
-                                        {showingDetails && formatCurrency(
-                                            // Backend provides 'price' and 'amount_paid' which are sufficient.
-                                            // If 'balance' attribute is available in JSON, use it, otherwise calc.
-                                            // The backend appends 'balance', so we can assume it's there if interface updated.
-                                            // But even without updating interface, the calc is robust:
-                                            Number(showingDetails.test_order.price) - Number(showingDetails.test_order.amount_paid)
-                                        )}
+                            <div className="space-y-4 print:space-y-2">
+                                <div className="flex flex-col bg-white dark:bg-gray-800 p-3 rounded-lg border dark:border-gray-700 print:bg-transparent print:border-none print:p-0">
+                                    <span className="text-sm font-bold text-gray-500 print:text-black print:text-[11px]">Services rendered:</span>
+                                    <span className="text-sm font-black text-gray-800 dark:text-gray-100 print:text-black print:text-[11px]">
+                                        {showingDetails?.tests?.map(t => t.test_name).join(', ')}
                                     </span>
+                                </div>
+                                <div className="flex justify-between items-center bg-green-50 dark:bg-green-900/20 p-4 rounded-lg border border-green-100 dark:border-green-800 print:bg-transparent print:border-none print:border-y print:border-black print:border-dashed print:py-2 print:px-0 print:my-3">
+                                    <span className="text-sm font-black text-green-800 dark:text-green-300 uppercase print:text-black print:text-[12px]">Amount Paid:</span>
+                                    <span className="text-xl font-black text-green-600 print:text-black print:text-sm">{showingDetails && formatCurrency(Number(showingDetails.amount_paid))}</span>
                                 </div>
                             </div>
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4 text-[11px] text-gray-500 uppercase tracking-wider font-bold">
+                    <div className="grid grid-cols-2 gap-4 text-[11px] text-gray-500 uppercase tracking-wider font-bold print:mt-6 print:text-black print:text-[9px] print:gap-2">
                         <div className="flex items-center">
-                            <User className="h-3 w-3 mr-2 text-indigo-400" />
-                            Processed By: {showingDetails?.processed_by.first_name} {showingDetails?.processed_by.last_name}
+                            Processed By: {showingDetails?.processedBy?.first_name || 'System'}
                         </div>
-                        <div className="flex items-center">
-                            <Wallet className="h-3 w-3 mr-2 text-blue-400" />
+                        <div className="flex items-center text-right justify-end">
                             Method: {showingDetails?.payment_method}
                         </div>
                     </div>
 
-                    <div className="mt-8 flex justify-end gap-3 pt-6 border-t dark:border-gray-700">
+                    <div className="hidden print:block text-center mt-6 pt-4 border-t border-dashed border-black text-[10px]">
+                        <p>Thank you for choosing us!</p>
+                        <p>Get well soon.</p>
+                    </div>
+
+                    <div className="mt-8 flex justify-end gap-3 pt-6 border-t dark:border-gray-700 print:hidden">
                         <SecondaryButton onClick={() => setShowingDetails(null)}>
                             Close
                         </SecondaryButton>

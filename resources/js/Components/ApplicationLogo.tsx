@@ -4,7 +4,7 @@ export default function ApplicationLogo(props: ImgHTMLAttributes<HTMLImageElemen
     return (
         <img
             {...props}
-            src="/image_1_1773683600563.jpg"
+            src="/image_1_1773683600563.png"
             alt="Laboratory Logo"
             className={`object-contain ${props.className || ''}`}
         />

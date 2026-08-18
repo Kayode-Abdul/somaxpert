@@ -2,6 +2,8 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { PageProps } from '@/types';
 import PrimaryButton from '@/Components/PrimaryButton';
+import SecondaryButton from '@/Components/SecondaryButton';
+import Modal from '@/Components/Modal';
 import TextInput from '@/Components/TextInput';
 import {
     DollarSign,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react';
 import { formatDate } from '@/Utils/dateUtils';
 import { useState } from 'react';
+import Pagination from '@/Components/Pagination';
 
 interface Hospital {
     id: number;
@@ -24,6 +27,7 @@ interface Hospital {
     email: string | null;
     phone: string | null;
     address: string | null;
+    receipt_blocked: boolean;
 }
 
 interface Stats {
@@ -47,6 +51,7 @@ interface Transaction {
     doctor: {
         name: string;
     } | null;
+    tests?: { name: string; price: number | string }[];
 }
 
 interface PaginatedTransactions {
@@ -74,6 +79,7 @@ export default function Account({ auth, hospital, stats, transactions, doctors, 
     const [startDate, setStartDate] = useState(filters.start_date || '');
     const [endDate, setEndDate] = useState(filters.end_date || '');
     const [doctorId, setDoctorId] = useState(filters.doctor_id || '');
+    const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
 
     const handleFilter = (e: React.FormEvent) => {
         e.preventDefault();
@@ -141,6 +147,22 @@ export default function Account({ auth, hospital, stats, transactions, doctors, 
                             </PrimaryButton>
                         </form>
 
+                        {hospital.receipt_blocked && (
+                            <div className="mt-6 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 p-4 rounded-lg flex items-center gap-3">
+                                <div className="p-2 bg-red-100 dark:bg-red-800/50 rounded-full text-red-600 dark:text-red-400">
+                                    <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                    </svg>
+                                </div>
+                                <div>
+                                    <h4 className="text-sm font-bold text-red-800 dark:text-red-300 uppercase tracking-wider">Account Blocked</h4>
+                                    <p className="text-sm text-red-700 dark:text-red-400 mt-1">
+                                        This hospital is currently blocked from accessing receipts and results.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
+
                         {/* Stats Cards */}
                         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mt-8">
                             <div className="bg-indigo-50 dark:bg-indigo-900/20 p-6 rounded-xl border border-indigo-100 dark:border-indigo-800">
@@ -196,7 +218,7 @@ export default function Account({ auth, hospital, stats, transactions, doctors, 
                                         <th className="py-4 px-6">Date</th>
                                         <th className="py-4 px-6">Order #</th>
                                         <th className="py-4 px-6">Patient</th>
-                                        <th className="py-4 px-6">Doctor</th>
+                                        <th className="py-4 px-6">Order Test</th>
                                         <th className="py-4 px-6 text-right">Billed ({currency})</th>
                                         <th className="py-4 px-6 text-right">Paid ({currency})</th>
                                         <th className="py-4 px-6 text-right">Balance ({currency})</th>
@@ -206,7 +228,11 @@ export default function Account({ auth, hospital, stats, transactions, doctors, 
                                     {transactions.data.length > 0 ? transactions.data.map((tx, idx) => {
                                         const balance = (Number(tx.total_price) - Number(tx.total_discount)) - Number(tx.total_paid);
                                         return (
-                                            <tr key={idx} className="hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors">
+                                            <tr 
+                                                key={idx} 
+                                                onClick={() => setSelectedTx(tx)}
+                                                className="hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors cursor-pointer"
+                                            >
                                                 <td className="py-4 px-6 text-gray-500 whitespace-nowrap">
                                                     {formatDate(tx.ordered_at)}
                                                 </td>
@@ -217,7 +243,7 @@ export default function Account({ auth, hospital, stats, transactions, doctors, 
                                                     {tx.patient.first_name} {tx.patient.last_name}
                                                 </td>
                                                 <td className="py-4 px-6 text-gray-500">
-                                                    {tx.doctor?.name || '---'}
+                                                    {tx.tests?.map(t => t.name).join(', ') || '---'}
                                                 </td>
                                                 <td className="py-4 px-6 text-right font-bold text-gray-900 dark:text-gray-100">
                                                     {Number(tx.total_price).toLocaleString()}
@@ -240,8 +266,43 @@ export default function Account({ auth, hospital, stats, transactions, doctors, 
                         </div>
                     </div>
 
+                    {transactions.last_page > 1 && (
+                        <div className="bg-white dark:bg-gray-800 p-6 shadow-sm sm:rounded-lg flex justify-center">
+                            <Pagination links={transactions.links} />
+                        </div>
+                    )}
+
                 </div>
             </div>
+
+            <Modal show={!!selectedTx} onClose={() => setSelectedTx(null)}>
+                <div className="p-6">
+                    <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 border-b dark:border-gray-700 pb-3">
+                        Order Details: <span className="font-mono text-indigo-600 dark:text-indigo-400">{selectedTx?.order_number}</span>
+                    </h2>
+                    <div className="mt-4 max-h-[60vh] overflow-y-auto">
+                        <table className="w-full text-left border-collapse">
+                            <thead>
+                                <tr className="bg-gray-50 dark:bg-gray-900/50">
+                                    <th className="py-2 px-4 text-xs font-bold text-gray-500 uppercase">Test Name</th>
+                                    <th className="py-2 px-4 text-xs font-bold text-gray-500 uppercase text-right">Price ({currency})</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-200 dark:divide-gray-700 text-sm">
+                                {selectedTx?.tests?.map((t, i) => (
+                                    <tr key={i} className="hover:bg-gray-50 dark:hover:bg-gray-800">
+                                        <td className="py-3 px-4 text-gray-800 dark:text-gray-200">{t.name}</td>
+                                        <td className="py-3 px-4 text-gray-900 dark:text-gray-100 font-medium text-right">{Number(t.price).toLocaleString()}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div className="mt-6 flex justify-end">
+                        <SecondaryButton onClick={() => setSelectedTx(null)}>Close</SecondaryButton>
+                    </div>
+                </div>
+            </Modal>
         </AuthenticatedLayout>
     );
 }

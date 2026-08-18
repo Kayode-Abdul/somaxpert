@@ -54,6 +54,7 @@ interface Patient {
     patient_type?: string;
     hmo_type?: string;
     hmo?: { id: number; name: string } | null;
+    wallet_balance?: string | number;
 }
 
 interface Test {
@@ -63,6 +64,7 @@ interface Test {
     turnaround_time: string;
     has_subtests: boolean;
     has_sensitivity?: boolean;
+    has_culture_isolate?: boolean;
     units?: string;
     reference_range?: string;
     reference_range_male?: string;
@@ -97,6 +99,7 @@ interface TestResult {
     verified_at: string | null;
     subtest_results?: any;
     sensitivities?: any[];
+    culture_isolates?: any[];
     notes?: string | null;
     interpretation?: string | null;
 }
@@ -123,7 +126,7 @@ interface Summary {
     paymentStatus: 'paid' | 'partial' | 'pending';
 }
 
-export default function Show({ auth, orderNumber, patient, orderedBy, hospital, doctor, orderedAt, notes, orders, summary, sensitivities }: PageProps<{
+export default function Show({ auth, orderNumber, patient, orderedBy, hospital, doctor, orderedAt, notes, orders, summary, sensitivities, cultureIsolates, suggestions, hospitalBlocked }: PageProps<{
     orderNumber: string;
     patient: Patient;
     orderedBy: User;
@@ -134,9 +137,13 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
     orders: TestOrder[];
     summary: Summary;
     sensitivities: any[];
+    cultureIsolates: any[];
+    suggestions?: any;
+    hospitalBlocked?: boolean;
 }>) {
     const currency = auth?.user?.lab?.currency || '₦';
 
+    const [sensitivityInput, setSensitivityInput] = useState('');
     const [resultModalOrder, setResultModalOrder] = useState<TestOrder | null>(null);
     const [adjustUnitVisible, setAdjustUnitVisible] = useState<Record<string, boolean>>({});
     const [adjustRangeVisible, setAdjustRangeVisible] = useState<Record<string, boolean>>({});
@@ -150,6 +157,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
         interpretation: '', // Only 'high' or 'low'
         subtest_results: {} as Record<string, any>,
         sensitivities: [] as any[],
+        culture_isolates: [] as any[],
     });
 
     const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -201,6 +209,10 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
             ? order.selected_subtests
             : (hasSubtests ? subtestDefinitions.map((d: any) => d.id || d.name || d.investigation) : []);
 
+        const stripInterpretation = (val: string) => {
+            return (val || '').replace(/ \((High|Low)\)/g, '');
+        };
+
         // Helper to build entry object
         const buildEntry = (subId: string, isDef: boolean) => {
             const existing = existingSubResults[subId] || {};
@@ -226,17 +238,21 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
 
             return {
                 name: existing.name || definition?.name || definition?.investigation || subId,
-                value: existing.value || '',
+                value: stripInterpretation(existing.value) || '',
                 units: existing.units || definition?.units || '',
                 reference_range: subRef,
                 additional_ranges: definition?.additional_ranges || [],
                 is_abnormal: existing.is_abnormal || false,
                 interpretation: existing.interpretation || '',
+                child_results: existing.child_results ? existing.child_results.map((child: any) => ({
+                    ...child,
+                    value: stripInterpretation(child.value)
+                })) : undefined,
             };
         };
 
         const finalSubResults: any = {};
-        
+
         // 1. Order tests using the array sequence of definitions to prevent integer key sorting 
         if (subtestSelections && subtestSelections.length > 0) {
             subtestSelections.forEach((defKey: string) => {
@@ -276,6 +292,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
             interpretation: currentInterpretation,
             subtest_results: finalSubResults,
             sensitivities: order.result?.sensitivities || [],
+            culture_isolates: order.result?.culture_isolates || [],
         });
     };
 
@@ -404,6 +421,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
             interpretation: data.interpretation,
             subtest_results: processedSubtestResults,
             sensitivities: data.sensitivities,
+            culture_isolates: data.culture_isolates,
         }, {
             preserveScroll: true,
             onSuccess: () => {
@@ -469,21 +487,35 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                             Back to Orders
                         </Link>
                         <div className="flex gap-2">
-                            <a
-                                href={route('test-orders.invoice-view', orderNumber)}
-                                target="_blank"
-                                className="inline-flex items-center px-4 py-2 bg-emerald-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-emerald-700 active:bg-emerald-900 focus:outline-none focus:border-emerald-900 focus:ring ring-emerald-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
-                            >
-                                <Printer className="h-4 w-4 mr-2" />
-                                Print Invoice
-                            </a>
-                            <a
-                                href={route('test-orders.invoice', orderNumber)}
-                                className="inline-flex items-center px-4 py-2 bg-blue-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-blue-700 active:bg-blue-900 focus:outline-none focus:border-blue-900 focus:ring ring-blue-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
-                            >
-                                <FileText className="h-4 w-4 mr-2" />
-                                Download PDF
-                            </a>
+                            {summary.balance <= 0.01 && !hospitalBlocked && (
+                                <a
+                                    href={route('test-orders.receipt-view', orderNumber)}
+                                    target="_blank"
+                                    className="inline-flex items-center px-4 py-2 bg-emerald-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-emerald-700 active:bg-emerald-900 focus:outline-none focus:border-emerald-900 focus:ring ring-emerald-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
+                                >
+                                    <Printer className="h-4 w-4 mr-2" />
+                                    Print Receipt
+                                </a>
+                            )}
+                            {!hospitalBlocked && (
+                                <a
+                                    href={route('test-orders.invoice-view', orderNumber)}
+                                    target="_blank"
+                                    className="inline-flex items-center px-4 py-2 bg-slate-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-slate-700 active:bg-slate-900 focus:outline-none focus:border-slate-900 focus:ring ring-slate-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
+                                >
+                                    <Printer className="h-4 w-4 mr-2" />
+                                    Print Invoice
+                                </a>
+                            )}
+                            {!hospitalBlocked && (
+                                <a
+                                    href={route('test-orders.invoice', orderNumber)}
+                                    className="inline-flex items-center px-4 py-2 bg-blue-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-blue-700 active:bg-blue-900 focus:outline-none focus:border-blue-900 focus:ring ring-blue-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
+                                >
+                                    <FileText className="h-4 w-4 mr-2" />
+                                    Download PDF
+                                </a>
+                            )}
                             <Link
                                 href={route('test-orders.edit-batch', orderNumber)}
                                 className="inline-flex items-center px-4 py-2 bg-indigo-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-indigo-700 active:bg-indigo-900 focus:outline-none focus:border-indigo-900 focus:ring ring-indigo-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
@@ -536,7 +568,15 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                             {patient?.first_name || ''} {patient?.last_name || 'Anonymous'}
                                         </p>
                                         <p className="text-sm text-indigo-600 dark:text-indigo-400">{patient?.patient_id || 'N/A'}</p>
-                                        <p className="text-xs text-gray-500">{patient?.phone || 'No phone'}</p>
+                                        <div className="flex flex-col gap-0.5">
+                                            <p className="text-xs text-gray-500">{patient?.phone || 'No phone'}</p>
+                                            {patient?.wallet_balance !== undefined && (
+                                                <p className="text-xs font-black text-emerald-600 dark:text-emerald-400 flex items-center mt-1">
+                                                    <CreditCard className="h-3.5 w-3.5 mr-1" />
+                                                    Wallet Bal: {currency}{parseFloat(patient.wallet_balance.toString() || '0').toLocaleString()}
+                                                </p>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -608,6 +648,73 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                                     {order.result ? 'Edit Result' : 'Enter Result'}
                                                 </button>
                                             </div>
+                                            {(() => {
+                                                const resObj = order.result;
+                                                if (!resObj) return null;
+                                                const hasDetails = resObj.subtest_results || (resObj.sensitivities && resObj.sensitivities.length > 0) || (resObj.culture_isolates && resObj.culture_isolates.length > 0);
+                                                if (!hasDetails) return null;
+                                                return (
+                                                    <div className="mt-3 pl-4 border-l-2 border-indigo-200 dark:border-indigo-800 space-y-2 py-1 bg-white/50 dark:bg-gray-800/30 rounded-r p-2">
+                                                        {/* Subtests */}
+                                                        {resObj.subtest_results && Object.keys(resObj.subtest_results).length > 0 && (
+                                                            <div className="space-y-1">
+                                                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Subtest Results</p>
+                                                                <div className="grid grid-cols-1 gap-1 text-xs">
+                                                                    {Object.keys(resObj.subtest_results).map((key) => {
+                                                                        const sub = resObj.subtest_results[key];
+                                                                        return (
+                                                                            <div key={key} className="flex justify-between items-center py-1 border-b border-gray-100 dark:border-gray-800/30 last:border-b-0">
+                                                                                <span className="text-gray-600 dark:text-gray-400">{sub.name}:</span>
+                                                                                <div className="flex items-center gap-2">
+                                                                                    <span className={`font-bold ${sub.is_abnormal ? 'text-red-600' : 'text-gray-900 dark:text-gray-100'}`}>
+                                                                                        {sub.value} {sub.units}
+                                                                                    </span>
+                                                                                    {sub.reference_range && (
+                                                                                        <span className="text-[10px] text-gray-400">({sub.reference_range})</span>
+                                                                                    )}
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        {/* Culture Isolates */}
+                                                        {resObj.culture_isolates && resObj.culture_isolates.length > 0 && (
+                                                            <div className="space-y-1 pt-1 border-t border-gray-100 dark:border-gray-800/30">
+                                                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Organism(s) Isolated</p>
+                                                                <ul className="list-disc pl-4 text-xs text-gray-700 dark:text-gray-300">
+                                                                    {resObj.culture_isolates.map((isolate: any, idx: number) => (
+                                                                        <li key={idx} className="font-bold italic">{isolate.isolate_name || isolate.organism_name || isolate}</li>
+                                                                    ))}
+                                                                </ul>
+                                                            </div>
+                                                        )}
+
+                                                        {/* Sensitivities */}
+                                                        {resObj.sensitivities && resObj.sensitivities.length > 0 && (
+                                                            <div className="space-y-1 pt-1 border-t border-gray-100 dark:border-gray-800/30">
+                                                                <p className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Antibiotic Sensitivity Ledger</p>
+                                                                <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                                                                    {resObj.sensitivities.map((s: any, idx: number) => (
+                                                                        <div key={idx} className="flex justify-between py-0.5 border-b border-dashed border-gray-100 dark:border-gray-800/30">
+                                                                            <span className="text-gray-600 dark:text-gray-400">{s.antibiotic}:</span>
+                                                                            <span className={`font-bold ${
+                                                                                s.sensitivity?.toLowerCase() === 'sensitive' || s.interpretation?.toLowerCase() === 'sensitive' ? 'text-green-600' :
+                                                                                s.sensitivity?.toLowerCase() === 'intermediate' || s.interpretation?.toLowerCase() === 'intermediate' ? 'text-yellow-600' :
+                                                                                'text-red-600'
+                                                                            }`}>
+                                                                                {s.sensitivity || s.interpretation || 'Resistant'}
+                                                                            </span>
+                                                                        </div>
+                                                                    ))}
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })()}
                                         </div>
                                     ))}
                                 </div>
@@ -618,7 +725,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                     <h3 className="text-sm font-bold text-gray-500 uppercase tracking-widest border-b pb-2 mb-4 dark:border-gray-700">
                                         Order Notes
                                     </h3>
-                                    <div 
+                                    <div
                                         className="text-gray-700 dark:text-gray-300 text-sm prose dark:prose-invert max-w-none"
                                         dangerouslySetInnerHTML={{ __html: notes || '' }}
                                     />
@@ -755,7 +862,15 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                     onChange={(e) => setData('result_value', e.target.value)}
                                     required={Object.keys(data.subtest_results).length === 0}
                                     autoFocus
+                                    list="suggestions-main"
                                 />
+                                {resultModalOrder && suggestions?.[resultModalOrder.test_id]?.main && (
+                                    <datalist id="suggestions-main">
+                                        {suggestions[resultModalOrder.test_id].main.map((val: string, idx: number) => (
+                                            <option key={idx} value={val} />
+                                        ))}
+                                    </datalist>
+                                )}
                             </div>
                             <div className="flex flex-col justify-end">
                                 <InputLabel value="Interpretation" className="mb-2" />
@@ -878,7 +993,15 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                                                 [subId]: { ...res, value: e.target.value }
                                                             })}
                                                             placeholder="Enter result..."
+                                                            list={`suggestions-sub-${subId.split('-child-')[0]}`}
                                                         />
+                                                        {resultModalOrder && suggestions?.[resultModalOrder.test_id]?.sub?.[subId.split('-child-')[0]] && (
+                                                            <datalist id={`suggestions-sub-${subId.split('-child-')[0]}`}>
+                                                                {suggestions[resultModalOrder.test_id].sub[subId.split('-child-')[0]].map((val: string, idx: number) => (
+                                                                    <option key={idx} value={val} />
+                                                                ))}
+                                                            </datalist>
+                                                        )}
                                                     </div>
                                                     <div className="flex gap-1">
                                                         {['Normal', 'High', 'Low'].map((opt) => (
@@ -968,12 +1091,30 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                 <InputLabel htmlFor="notes" value="General Notes / Interpretation" className="text-xs font-bold uppercase tracking-widest text-gray-500 mb-1" />
                                 <Editor
                                     id="notes"
-                                    tinymceScriptSrc="https://cdn.tiny.cloud/1/wqcgqqxw8t0fhzdprrtbk0nzk9smphpwizfjclw7atf82iiz/tinymce/6/tinymce.min.js"
+                                    tinymceScriptSrc="https://cdnjs.cloudflare.com/ajax/libs/tinymce/6.8.3/tinymce.min.js"
                                     value={data.notes}
                                     onEditorChange={(content: string) => setData('notes', content)}
                                     init={{
                                         height: 200,
                                         menubar: false,
+                                        images_upload_handler: (blobInfo: any, progress: any) => new Promise((resolve, reject) => {
+                                            const formData = new FormData();
+                                            formData.append('file', blobInfo.blob(), blobInfo.filename());
+                                            
+                                            // Make sure we use the globally configured axios instance
+                                            // @ts-ignore
+                                            const httpClient = window.axios;
+                                            
+                                            httpClient.post(route('test-results.upload-image'), formData, {
+                                                headers: { 'Content-Type': 'multipart/form-data' },
+                                                onUploadProgress: (e: any) => progress(e.loaded / e.total * 100)
+                                            }).then((response: any) => {
+                                                resolve(response.data.location);
+                                            }).catch((error: any) => {
+                                                reject('Image upload failed: ' + (error.response?.data?.message || error.response?.data?.error || error.message));
+                                            });
+                                        }),
+                                        image_list: route('test-results.images-list'),
                                         plugins: [
                                             'advlist', 'autolink', 'lists', 'link', 'image', 'charmap', 'preview',
                                             'anchor', 'searchreplace', 'visualblocks', 'code', 'fullscreen',
@@ -982,7 +1123,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                         toolbar: 'undo redo | blocks | ' +
                                             'bold italic forecolor | alignleft aligncenter ' +
                                             'alignright alignjustify | bullist numlist outdent indent | ' +
-                                            'removeformat | help',
+                                            'removeformat  | link image | help',
                                         content_style: 'body { font-family:Helvetica,Arial,sans-serif; font-size:14px }',
                                         skin: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'oxide-dark' : 'oxide',
                                         content_css: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default',
@@ -997,43 +1138,29 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                         <Activity className="h-4 w-4 text-indigo-500" />
                                         <h4 className="text-xs font-bold text-gray-500 uppercase tracking-widest">Sensitivities</h4>
                                     </div>
-                                    <div className="flex flex-wrap gap-2">
-                                        {sensitivities && sensitivities.length > 0 ? (
-                                            sensitivities.map((s: any) => {
-                                                const isSelected = data.sensitivities.some((selected: any) => selected.id === s.id);
-                                                const formatValue = (sen: any) => {
-                                                    if (!sen.value) return '[---]';
-                                                    if (sen.type === 'number') {
-                                                        const count = parseInt(sen.value) || 0;
-                                                        return `[${'+'.repeat(count)}]`;
-                                                    }
-                                                    return `[${sen.value}]`;
-                                                };
-                                                
-                                                return (
-                                                    <button
-                                                        key={s.id}
-                                                        type="button"
-                                                        onClick={() => {
-                                                            if (isSelected) {
-                                                                setData('sensitivities', data.sensitivities.filter((selected: any) => selected.id !== s.id));
-                                                            } else {
-                                                                setData('sensitivities', [...data.sensitivities, { ...s }]);
-                                                            }
-                                                        }}
-                                                        className={`px-3 py-1.5 rounded-full text-[10px] font-black border transition-all flex items-center gap-2 ${
-                                                            isSelected 
-                                                            ? 'bg-indigo-600 border-indigo-600 text-white shadow-md scale-105' 
-                                                            : 'bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:border-indigo-400'
-                                                        }`}
-                                                    >
-                                                        {s.name} <span className={isSelected ? 'text-indigo-100' : 'text-indigo-500'}>{formatValue(s)}</span>
-                                                    </button>
-                                                );
-                                            })
-                                        ) : (
-                                            <p className="text-[10px] text-gray-400 italic">No sensitivities configured in settings.</p>
-                                        )}
+                                    <div className="flex gap-2">
+                                        <input
+                                            type="text"
+                                            list="sensitivities-list"
+                                            value={sensitivityInput}
+                                            onChange={(e) => setSensitivityInput(e.target.value)}
+                                            className="block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm sm:text-sm"
+                                            placeholder="Type or select sensitivity..."
+                                        />
+                                        <datalist id="sensitivities-list">
+                                            {sensitivities && [...sensitivities].sort((a, b) => a.name.localeCompare(b.name)).map((s: any) => (
+                                                <option key={s.id} value={s.name} />
+                                            ))}
+                                        </datalist>
+                                        <SecondaryButton onClick={() => {
+                                            const selected = sensitivities.find(s => s.name === sensitivityInput);
+                                            if (selected && !data.sensitivities.some((s: any) => s.id === selected.id)) {
+                                                setData('sensitivities', [...data.sensitivities, { ...selected }]);
+                                                setSensitivityInput('');
+                                            }
+                                        }}>
+                                            Add
+                                        </SecondaryButton>
                                     </div>
 
                                     {data.sensitivities.length > 0 && (
@@ -1055,12 +1182,76 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                                                 setData('sensitivities', updated);
                                                             }}
                                                             type={s.type === 'number' ? 'number' : 'text'}
+                                                            min={s.type === 'number' ? "0" : undefined}
                                                         />
                                                         <div className="w-12 text-center">
                                                             <span className="text-[10px] font-mono font-black text-indigo-600 dark:text-indigo-400">
-                                                                {s.type === 'number' ? `[${'+'.repeat(parseInt(s.value) || 0)}]` : `[${s.value || '---'}]`}
+                                                                {s.type === 'number' ? (parseInt(s.value) === 0 ? '[R]' : `[${'+'.repeat(Math.max(0, parseInt(s.value) || 0))}]`) : `[${s.value || '---'}]`}
                                                             </span>
                                                         </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setData('sensitivities', data.sensitivities.filter((_: any, i: number) => i !== idx));
+                                                            }}
+                                                            className="text-red-500 hover:text-red-700 ml-1"
+                                                        >
+                                                            <Trash2 className="h-4 w-4" />
+                                                        </button>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Culture Isolate Selection */}
+                            {resultModalOrder?.test?.has_culture_isolate && (
+                                <div className="bg-white dark:bg-gray-800 p-4 rounded-lg border dark:border-gray-700 shadow-sm mt-4">
+                                    <div className="flex items-center gap-2 mb-3">
+                                        <TestTube className="h-4 w-4 text-indigo-500" />
+                                        <h4 className="text-xs font-bold text-gray-500 uppercase tracking-widest">Culture Isolates</h4>
+                                    </div>
+                                    <div className="flex gap-2">
+                                        <select
+                                            className="block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm sm:text-sm"
+                                            onChange={(e) => {
+                                                const selectedId = parseInt(e.target.value);
+                                                if (!selectedId) return;
+                                                const selected = cultureIsolates.find(i => i.id === selectedId);
+                                                if (selected && !data.culture_isolates.some((i: any) => i.id === selected.id)) {
+                                                    setData('culture_isolates', [...data.culture_isolates, { ...selected }]);
+                                                }
+                                                e.target.value = "";
+                                            }}
+                                        >
+                                            <option value="">Select a culture isolate...</option>
+                                            {cultureIsolates && [...cultureIsolates].sort((a, b) => a.name.localeCompare(b.name)).map((i: any) => (
+                                                <option key={i.id} value={i.id}>{i.name} {i.parasite_name ? `(${i.parasite_name})` : ''}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    {data.culture_isolates.length > 0 && (
+                                        <div className="mt-4 space-y-3 border-t dark:border-gray-700 pt-4">
+                                            <span className="text-[9px] font-bold text-gray-400 uppercase">Selected Isolates:</span>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                {data.culture_isolates.map((i: any, idx) => (
+                                                    <div key={idx} className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-900/50 rounded-md border dark:border-gray-700">
+                                                        <div className="flex-1 min-w-0">
+                                                            <p className="text-xs font-bold text-gray-700 dark:text-gray-300 truncate">{i.name}</p>
+                                                            {i.parasite_name && <p className="text-[10px] text-gray-500 italic">{i.parasite_name}</p>}
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setData('culture_isolates', data.culture_isolates.filter((_: any, index: number) => index !== idx));
+                                                            }}
+                                                            className="text-red-500 hover:text-red-700 ml-1"
+                                                        >
+                                                            <Trash2 className="h-4 w-4" />
+                                                        </button>
                                                     </div>
                                                 ))}
                                             </div>
@@ -1094,7 +1285,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                             />
                             <InputError message={paymentForm.errors.amount_paid} className="mt-2" />
                         </div>
-                        
+
                         <div>
                             <InputLabel htmlFor="payment_method" value="Payment Method" />
                             <select

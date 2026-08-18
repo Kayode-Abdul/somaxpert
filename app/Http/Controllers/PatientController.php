@@ -90,6 +90,7 @@ class PatientController extends Controller
     public function show(Patient $patient)
     {
         $this->authorize('patients.view');
+        $patient->load(['walletTransactions.processedByUser']);
         $orders = \App\Models\TestOrder::where('patient_id', $patient->id)
             ->with(['test', 'orderedBy'])
             ->select('order_number', 'patient_id')
@@ -102,12 +103,16 @@ class PatientController extends Controller
             ->latest('ordered_at')
             ->get();
 
+        $orderNumbers = $orders->pluck('order_number')->toArray();
+        $testsByOrder = \App\Models\TestOrder::whereIn('order_number', $orderNumbers)
+            ->with('test')
+            ->get()
+            ->groupBy('order_number');
+
         foreach ($orders as $order) {
-            $order->tests = \App\Models\TestOrder::where('order_number', $order->order_number)
-                ->with('test')
-                ->get()
-                ->pluck('test.test_name')
-                ->toArray();
+            $order->tests = isset($testsByOrder[$order->order_number])
+                ? $testsByOrder[$order->order_number]->pluck('test.test_name')->toArray()
+                : [];
 
             $price = (float)$order->total_price;
             $discount = (float)($order->total_discount ?? 0);

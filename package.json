@@ -1,10 +1,17 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
+    "name": "somaxpert",
+    "version": "1.0.0",
+    "description": "somaXpert LIMS Desktop Client",
+    "author": "somaXpert",
     "private": true,
     "type": "module",
+    "main": "main.cjs",
     "scripts": {
         "build": "tsc && vite build",
-        "dev": "vite"
+        "dev": "vite",
+        "desktop:start": "electron .",
+        "desktop:build": "electron-builder"
     },
     "devDependencies": {
         "@headlessui/react": "^2.0.0",
@@ -18,16 +25,67 @@
         "autoprefixer": "^10.4.12",
         "axios": "^1.11.0",
         "concurrently": "^9.0.1",
+        "electron": "^43.2.0",
+        "electron-builder": "^26.15.3",
         "laravel-vite-plugin": "^2.0.0",
         "postcss": "^8.4.31",
         "react": "^18.2.0",
         "react-dom": "^18.2.0",
         "tailwindcss": "^3.2.1",
-        "typescript": "^5.0.2",
-        "vite": "^7.0.7"
+        "typescript": "^5.9.3",
+        "vite": "^7.3.5"
     },
     "dependencies": {
         "@tinymce/tinymce-react": "^6.3.0",
-        "lucide-react": "^0.562.0"
+        "lucide-react": "^0.562.0",
+        "react-barcode": "^1.6.1"
+    },
+    "build": {
+        "directories": {
+            "output": "dist"
+        },
+        "generateUpdatesFilesForAllChannels": false,
+        "appId": "com.labcheckhub.somaxpert",
+        "artifactName": "somaxpert-${version}-${os}.${ext}",
+        "asar": false,
+        "productName": "somaXpert",
+        "icon": "build/icon.png",
+        "files": [
+            "main.cjs",
+            "server.php",
+            "artisan",
+            "app/**/*",
+            "bootstrap/**/*",
+            "config/**/*",
+            "database/**/*",
+            "public/**/*",
+            "!public/downloads/**/*",
+            "!public/hot",
+            "resources/**/*",
+            "routes/**/*",
+            "storage/**/*",
+            "vendor/**/*",
+            "!vendor/nativephp/electron/resources/js/node_modules/**/*",
+            ".env",
+            "composer.json",
+            "composer.lock"
+        ],
+        "asarUnpack": [
+            "vendor/nativephp/electron/resources/js/resources/php/**/*"
+        ],
+        "mac": {
+            "category": "public.app-category.medical",
+            "icon": "build/icon.icns",
+            "target": [
+                "zip"
+            ]
+        },
+        "win": {
+            "icon": "build/icon.ico",
+            "target": [
+                "nsis",
+                "zip"
+            ]
+        }
     }
 }

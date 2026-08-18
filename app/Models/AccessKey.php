@@ -18,10 +18,15 @@ class AccessKey extends Model
         'activated_at',
         'expires_at',
         'created_by',
+        'is_for_sale',
+        'price',
+        'plan_name',
     ];
 
     protected $casts = [
         'is_activated' => 'boolean',
+        'is_for_sale' => 'boolean',
+        'price' => 'decimal:2',
         'activated_at' => 'datetime',
         'expires_at' => 'datetime',
     ];

@@ -55,11 +55,15 @@ class RoleController extends Controller
             'permissions' => 'nullable|array',
         ]);
 
-        Role::create([
+        $role = Role::create([
             'lab_id' => auth()->user()->lab_id,
             'name' => $validated['name'],
             'permissions' => $validated['permissions'] ?? [],
         ]);
+
+        if ($request->wantsJson()) {
+            return response()->json(['success' => true, 'role' => $role]);
+        }
 
         return redirect()->route('roles.index')
             ->with('success', 'Role created successfully.');

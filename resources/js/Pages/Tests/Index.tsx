@@ -32,6 +32,7 @@ interface Test {
     is_group?: boolean;
     has_subtests?: boolean;
     has_sensitivity?: boolean;
+    has_culture_isolate?: boolean;
     subtest_definitions?: Array<{
         id: string;
         name: string;
@@ -135,6 +136,7 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
         is_group: false,
         has_subtests: false,
         has_sensitivity: false,
+        has_culture_isolate: false,
         subtest_definitions: [{
             id: Math.random().toString(36).substr(2, 9),
             name: '',
@@ -256,6 +258,7 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
             is_group: test.is_group || false,
             has_subtests: test.has_subtests || false,
             has_sensitivity: test.has_sensitivity || false,
+            has_culture_isolate: test.has_culture_isolate || false,
             subtest_definitions: (test.subtest_definitions || [{
                 id: Math.random().toString(36).substr(2, 9),
                 name: '',
@@ -491,6 +494,15 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
                                             />
                                             <InputLabel htmlFor="has_sensitivity" value="Requires Sensitivity" />
                                         </div>
+
+                                        <div className="flex items-center gap-2">
+                                            <Checkbox
+                                                id="has_culture_isolate"
+                                                checked={data.has_culture_isolate}
+                                                onChange={(e) => setData('has_culture_isolate', e.target.checked)}
+                                            />
+                                            <InputLabel htmlFor="has_culture_isolate" value="Requires Culture Isolate" />
+                                        </div>
                                     </div>
 
                                     {data.has_subtests && (
@@ -539,11 +551,12 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
                                                                     onChange={(e) => updateSubtestDefinition(index, 'reference_range_male', e.target.value)}
                                                                     placeholder="Male Range"
                                                                 />
-                                                                <TextInput
-                                                                    className="w-full text-xs"
+                                                                <textarea
+                                                                    className="w-full text-xs border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
                                                                     value={sub.reference_range_female}
                                                                     onChange={(e) => updateSubtestDefinition(index, 'reference_range_female', e.target.value)}
                                                                     placeholder="Female Range"
+                                                                    rows={2}
                                                                 />
                                                             </div>
                                                             <div className="grid grid-cols-2 gap-2">
@@ -653,12 +666,13 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
                                                 </div>
                                                 <div>
                                                     <InputLabel htmlFor="reference_range_female" value="Female Ref. Range" />
-                                                    <TextInput
+                                                    <textarea
                                                         id="reference_range_female"
-                                                        className="mt-1 block w-full"
+                                                        className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
                                                         value={data.reference_range_female}
                                                         onChange={(e) => setData('reference_range_female', e.target.value)}
                                                         placeholder="Female values"
+                                                        rows={3}
                                                     />
                                                 </div>
                                             </div>

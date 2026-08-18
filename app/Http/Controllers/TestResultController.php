@@ -31,6 +31,21 @@ class TestResultController extends Controller
             ->selectRaw('MAX(created_at) as latest_created_at')
             ->groupBy('order_number', 'patient_id');
 
+        if ($request->filled('patient_type') && $request->patient_type !== 'all') {
+            $patientType = $request->patient_type;
+            $query->where(function ($q) use ($patientType) {
+                $q->where('patient_type', $patientType)
+                  ->orWhere(function ($sq) use ($patientType) {
+                      $sq->where(function ($inner) {
+                          $inner->whereNull('patient_type')
+                                ->orWhere('patient_type', '');
+                      })->whereHas('patient', function ($pq) use ($patientType) {
+                          $pq->where('patient_type', $patientType);
+                      });
+                  });
+            });
+        }
+
         if ($request->filled('search')) {
             $search = $request->search;
             $query->where(function ($q) use ($search) {
@@ -46,14 +61,19 @@ class TestResultController extends Controller
 
         $groupedOrders = $query->orderBy('latest_created_at', 'desc')->paginate(15)->withQueryString();
 
-        // Attach all results to each group
-        $transformed = $groupedOrders->getCollection()->map(function ($order) {
-            $order->results = TestResult::whereHas('testOrder', function ($q) use ($order) {
-                $q->where('order_number', $order->order_number);
-            })->with(['testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.patient'])
-                ->orderBy('test_order_id', 'asc')
-                ->get();
+        // Attach all results to each group using eager loading
+        $orderNumbers = $groupedOrders->pluck('order_number')->toArray();
+        $allResults = TestResult::whereHas('testOrder', function ($q) use ($orderNumbers) {
+            $q->whereIn('order_number', $orderNumbers);
+        })->with(['testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.patient', 'testOrder.hospital'])
+          ->orderBy('test_order_id', 'asc')
+          ->get()
+          ->groupBy(function ($result) {
+              return $result->testOrder->order_number;
+          });
 
+        $transformed = $groupedOrders->getCollection()->map(function ($order) use ($allResults) {
+            $order->results = $allResults->get($order->order_number, collect([]));
             if ($order->results->isEmpty()) return null;
 
             // Set aggregate properties for the UI
@@ -66,6 +86,10 @@ class TestResultController extends Controller
             $order->verified_at = $order->results->every(fn($r) => $r->verified_at !== null)
                 ? $order->results->max('verified_at')
                 : null;
+                
+            $order->hospitalBlocked = $firstResult->testOrder && $firstResult->testOrder->hospital 
+                ? $firstResult->testOrder->hospital->receipt_blocked 
+                : false;
 
             return $order;
         })->filter()->values();
@@ -74,7 +98,7 @@ class TestResultController extends Controller
 
         return Inertia::render('TestResults/Index', [
             'results' => $groupedOrders,
-            'filters' => $request->only(['search']),
+            'filters' => $request->only(['search', 'patient_type']),
         ]);
     }
 
@@ -95,7 +119,8 @@ class TestResultController extends Controller
         return Inertia::render('TestResults/Show', [
             'results' => $results,
             'lab' => $firstResult->testOrder?->lab,
-            'order_number' => $orderNumber
+            'order_number' => $orderNumber,
+            'hospitalBlocked' => $firstResult->testOrder?->hospital ? $firstResult->testOrder->hospital->receipt_blocked : false,
         ]);
     }
 
@@ -168,12 +193,50 @@ class TestResultController extends Controller
         return redirect()->back()->with('success', 'Result verified successfully.');
     }
 
+    private function checkPaymentRestriction(string $orderNumber)
+    {
+        $orderNumber = str_replace('-', '/', $orderNumber);
+        $orders = TestOrder::where('order_number', $orderNumber)->get();
+        if ($orders->isEmpty()) {
+            return;
+        }
+
+        $firstOrder = $orders->first();
+
+        // Hospital block restriction
+        if ($firstOrder->hospital && $firstOrder->hospital->receipt_blocked) {
+            abort(403, 'Access to results is blocked for this hospital.');
+        }
+
+        // Walk-in balance restriction
+        if ($firstOrder->patient_type === 'walk-in') {
+            $totalPrice = $orders->sum('price');
+            $totalDiscount = $orders->sum('discount');
+            $totalPaid = $orders->sum('amount_paid');
+            $balance = ($totalPrice - $totalDiscount) - $totalPaid;
+
+            if ($balance > 0.01) {
+                abort(403, 'Walk-in results cannot be downloaded, printed, or emailed until the balance is fully paid.');
+            }
+        }
+    }
+
     public function downloadPdf(string $orderNumber)
     {
         $this->authorize('orders.view');
-        $results = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
+        $this->checkPaymentRestriction($orderNumber);
+        $query = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
             $q->where('order_number', $orderNumber);
-        })->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
+        });
+
+        if (request()->has('selected')) {
+            $selectedIds = explode(',', request()->selected);
+            if (!empty($selectedIds)) {
+                $query->whereIn('id', $selectedIds);
+            }
+        }
+
+        $results = $query->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
 
         if ($results->isEmpty()) {
             abort(404);
@@ -190,10 +253,27 @@ class TestResultController extends Controller
             if ($result->verifiedBy && $result->verifiedBy->signature_path) {
                 $result->verifiedBy->signature_base64 = $this->imageToBase64($result->verifiedBy->signature_path);
             }
+
+            // Parse notes to convert embedded image URLs to Base64
+            if ($result->notes) {
+                $result->notes = preg_replace_callback('/<img[^>]+src=(["\'])(.*?)\1/i', function ($match) {
+                    $url = $match[2];
+                    if (str_starts_with($url, 'data:')) return $match[0]; // Already base64
+                    $base64 = $this->imageToBase64($url);
+                    if ($base64) {
+                        return str_replace($url, $base64, $match[0]);
+                    }
+                    return $match[0];
+                }, $result->notes);
+            }
         }
 
-        // Generate QR Code Base64
-        $qrText = "VALID RESULT\n" . 
+        // Generate QR code base64
+        $patient = $firstResult->testOrder->patient;
+        $verifiedBy = $firstResult->verifiedBy;
+        
+        $qrText = "Lab Result Verification\nPatient: {$patient->first_name} {$patient->last_name}\nOrder: {$orderNumber}\nVerified By: " . 
+                  ($verifiedBy ? "{$verifiedBy->first_name} {$verifiedBy->last_name}" : "Pending") . "\nLab: " . 
                   ($lab->name ?? 'Global Diagnostics') . "\n" . 
                   ($lab->address ?? '') . "\n" . 
                   ($lab->phone ?? '');
@@ -212,9 +292,10 @@ class TestResultController extends Controller
             'lab_id' => auth()->user()->lab_id
         ]);
 
-        $pdf = Pdf::loadView('reports.lab_report', [
+        $pdf = Pdf::setOptions(['isHtml5ParserEnabled' => true, 'isRemoteEnabled' => true])->loadView('reports.lab_report', [
             'results' => $results,
-            'lab' => $lab
+            'lab' => $lab,
+            'orderNumber' => $orderNumber
         ]);
 
         $patient = $results->first()->testOrder->patient;
@@ -226,6 +307,7 @@ class TestResultController extends Controller
     public function generateZip(string $orderNumber)
     {
         $this->authorize('orders.view');
+        $this->checkPaymentRestriction($orderNumber);
         $patient = TestOrder::where('order_number', $orderNumber)->first()->patient;
         $patientName = Str::slug($patient->first_name . ' ' . $patient->last_name, '_');
         $zipName = "Lab_Report_{$patientName}.zip";
@@ -244,9 +326,18 @@ class TestResultController extends Controller
         }
 
         // Generate PDF
-        $results = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
+        $query = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
             $q->where('order_number', $orderNumber);
-        })->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
+        });
+
+        if (request()->has('selected')) {
+            $selectedIds = explode(',', request()->selected);
+            if (!empty($selectedIds)) {
+                $query->whereIn('id', $selectedIds);
+            }
+        }
+
+        $results = $query->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
 
         if ($results->isEmpty()) abort(404);
 
@@ -258,14 +349,27 @@ class TestResultController extends Controller
             if ($result->verifiedBy && $result->verifiedBy->signature_path) {
                 $result->verifiedBy->signature_base64 = $this->imageToBase64($result->verifiedBy->signature_path);
             }
+
+            // Parse notes to convert embedded image URLs to Base64
+            if ($result->notes) {
+                $result->notes = preg_replace_callback('/<img[^>]+src=(["\'])(.*?)\1/i', function ($match) {
+                    $url = $match[2];
+                    if (str_starts_with($url, 'data:')) return $match[0]; // Already base64
+                    $base64 = $this->imageToBase64($url);
+                    if ($base64) {
+                        return str_replace($url, $base64, $match[0]);
+                    }
+                    return $match[0];
+                }, $result->notes);
+            }
         }
 
         // QR Code
-        $qrText = "VALID RESULT\n" . ($lab->name ?? 'Global Diagnostics') . "\n" . ($lab->address ?? '') . "\n" . ($lab->phone ?? '');
+        $qrText = "VALID RESULT\nOrder ID: " . $orderNumber . "\n" . ($lab->name ?? 'Global Diagnostics') . "\n" . ($lab->address ?? '') . "\n" . ($lab->phone ?? '');
         $qrCodeUrl = "https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=" . urlencode($qrText);
         $lab->qr_code_base64 = $this->externalImageToBase64($qrCodeUrl);
 
-        $pdf = Pdf::loadView('reports.lab_report', ['results' => $results, 'lab' => $lab]);
+        $pdf = Pdf::setOptions(['isHtml5ParserEnabled' => true, 'isRemoteEnabled' => true])->loadView('reports.lab_report', ['results' => $results, 'lab' => $lab, 'orderNumber' => $orderNumber]);
         $pdfContent = $pdf->output();
 
         // Create Zip
@@ -304,14 +408,24 @@ class TestResultController extends Controller
     public function email(Request $request, string $orderNumber)
     {
         $this->authorize('orders.view');
+        $this->checkPaymentRestriction($orderNumber);
         $orderNumber = str_replace('-', '/', $orderNumber);
         $request->validate([
             'email' => 'required|email',
         ]);
 
-        $results = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
+        $query = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
             $q->where('order_number', $orderNumber);
-        })->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
+        });
+
+        if (request()->has('selected')) {
+            $selectedIds = explode(',', request()->selected);
+            if (!empty($selectedIds)) {
+                $query->whereIn('id', $selectedIds);
+            }
+        }
+
+        $results = $query->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
 
         if ($results->isEmpty()) {
             abort(404);
@@ -326,19 +440,34 @@ class TestResultController extends Controller
             if ($result->verifiedBy && $result->verifiedBy->signature_path) {
                 $result->verifiedBy->signature_base64 = $this->imageToBase64($result->verifiedBy->signature_path);
             }
+
+            // Parse notes to convert embedded image URLs to Base64
+            if ($result->notes) {
+                $result->notes = preg_replace_callback('/<img[^>]+src=(["\'])(.*?)\1/i', function ($match) {
+                    $url = $match[2];
+                    if (str_starts_with($url, 'data:')) return $match[0]; // Already base64
+                    $base64 = $this->imageToBase64($url);
+                    if ($base64) {
+                        return str_replace($url, $base64, $match[0]);
+                    }
+                    return $match[0];
+                }, $result->notes);
+            }
         }
 
         // Generate QR Code Base64
         $qrText = "VALID RESULT\n" . 
+                  "Order ID: " . $orderNumber . "\n" .
                   ($lab->name ?? 'Global Diagnostics') . "\n" . 
                   ($lab->address ?? '') . "\n" . 
                   ($lab->phone ?? '');
         $qrCodeUrl = "https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=" . urlencode($qrText);
         $lab->qr_code_base64 = $this->externalImageToBase64($qrCodeUrl);
 
-        $pdf = Pdf::loadView('reports.lab_report', [
+        $pdf = Pdf::setOptions(['isHtml5ParserEnabled' => true, 'isRemoteEnabled' => true])->loadView('reports.lab_report', [
             'results' => $results,
-            'lab' => $lab
+            'lab' => $lab,
+            'orderNumber' => $orderNumber
         ]);
         $pdfContent = $pdf->output();
 
@@ -349,4 +478,80 @@ class TestResultController extends Controller
 
 
 
+    public function uploadImage(Request $request)
+    {
+        $this->authorize('results.enter');
+
+        $request->validate([
+            'file' => 'required|image|max:10240', // 10MB max
+        ]);
+
+        if ($request->hasFile('file')) {
+            // Use their custom 'public_html' disk if available, otherwise 'public'
+            $disk = config('filesystems.disks.public_html') ? 'public_html' : 'public';
+            
+            // Scope folder to the current lab
+            $labId = auth()->user()->lab_id;
+            $directory = 'public/tinymce_images/lab_' . $labId;
+            
+            // Get original name and make it safe
+            $file = $request->file('file');
+            $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
+            $safeName = \Str::slug($originalName);
+            $filename = $safeName . '_' . uniqid() . '.' . $file->getClientOriginalExtension();
+            
+            // Store file
+            $path = $file->storeAs($directory, $filename, $disk);
+            $url = \Storage::disk($disk)->url($path);
+            
+            return response()->json(['location' => $url]);
+        }
+
+        return response()->json(['error' => 'No file uploaded'], 400);
+    }
+
+    public function getImagesList()
+    {
+        $this->authorize('results.enter');
+
+        $disk = config('filesystems.disks.public_html') ? 'public_html' : 'public';
+        $labId = auth()->user()->lab_id;
+        $directory = 'public/tinymce_images/lab_' . $labId;
+
+        $images = [];
+        if (\Storage::disk($disk)->exists($directory)) {
+            $files = \Storage::disk($disk)->files($directory);
+            foreach ($files as $file) {
+                // Filter out non-image files if any
+                $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+                if (in_array($extension, ['jpg', 'jpeg', 'png', 'gif', 'svg', 'webp'])) {
+                    $rawName = basename($file);
+                    
+                    // Try to clean up the name for the dropdown display (remove extension and hex)
+                    // Matches standard uploads like: "my-signature_64a1b2c3.png"
+                    $cleanTitle = preg_replace('/_[a-z0-9]+\.[a-z0-9]+$/i', '', $rawName);
+                    
+                    // If it doesn't match our pattern, just strip the extension
+                    if ($cleanTitle === $rawName) {
+                        $cleanTitle = pathinfo($rawName, PATHINFO_FILENAME);
+                    }
+                    
+                    // Convert dashes/underscores to spaces and capitalize
+                    $cleanTitle = ucwords(str_replace(['-', '_'], ' ', $cleanTitle));
+
+                    $images[] = [
+                        'title' => $cleanTitle,
+                        'value' => \Storage::disk($disk)->url($file),
+                    ];
+                }
+            }
+        }
+
+        // Sort descending by time (newest first)
+        usort($images, function($a, $b) {
+            return strcasecmp($b['title'], $a['title']);
+        });
+
+        return response()->json($images);
+    }
 }

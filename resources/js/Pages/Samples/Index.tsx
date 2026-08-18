@@ -22,6 +22,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import Pagination from '@/Components/Pagination';
+import Barcode from 'react-barcode';
 
 interface Specimen {
     id: number;
@@ -162,6 +163,18 @@ export default function Index({ auth, samples, filters }: PageProps<{
                                         <span className="font-mono text-sm font-black text-indigo-600 dark:text-indigo-400">
                                             {sample.sample_id}
                                         </span>
+                                        <div className="mt-2 scale-75 origin-top-left opacity-80">
+                                            <Barcode 
+                                                value={sample.sample_id} 
+                                                width={1.5} 
+                                                height={30} 
+                                                fontSize={12} 
+                                                margin={0}
+                                                displayValue={false}
+                                                background="transparent"
+                                                lineColor="currentColor"
+                                            />
+                                        </div>
                                     </div>
                                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                         <button

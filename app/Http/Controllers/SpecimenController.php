@@ -54,16 +54,42 @@ class SpecimenController extends Controller
         $this->authorize('samples.collect');
         $validated = $request->validated();
 
-        // Generate Unique Sample ID: SMP-YYYYMMDD-XXXX
-        $count = Specimen::whereDate('created_at', now()->today())->count() + 1;
-        $sampleId = 'SMP-' . now()->format('Ymd') . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
+        // Generate Unique Sample ID: SMP-YYYYMMDD-XXXX or PREFIX-YYYYMMDD-XXXX
+        $sample_created = false;
+        $specimen = null;
+        $lab = auth()->user()->lab;
+        $samplePrefix = $lab->sample_prefix ? trim($lab->sample_prefix) . '-' : 'SMP-';
+        $samplePattern = $samplePrefix . now()->format('Ymd') . '-%';
 
-        $specimen = Specimen::create([
-            ...$validated,
-            'sample_id' => $sampleId,
-            'collected_by' => Auth::id(),
-            'status' => 'collected',
-        ]);
+        while (!$sample_created) {
+            $latestSpecimen = \App\Models\Specimen::withoutGlobalScopes()
+                ->where('sample_id', 'like', $samplePattern)
+                ->orderByDesc('sample_id')
+                ->first();
+            
+            $count = 1;
+            if ($latestSpecimen) {
+                $parts = explode('-', $latestSpecimen->sample_id);
+                $count = intval(end($parts)) + 1;
+            }
+            $sampleId = $samplePrefix . now()->format('Ymd') . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
+
+            try {
+                $specimen = Specimen::create([
+                    ...$validated,
+                    'sample_id' => $sampleId,
+                    'collected_by' => Auth::id(),
+                    'status' => 'collected',
+                ]);
+                $sample_created = true;
+            } catch (\Illuminate\Database\QueryException $e) {
+                if ($e->errorInfo[1] == 1062) {
+                    // duplicate entry, retry
+                    continue;
+                }
+                throw $e;
+            }
+        }
 
         // Update Test Order Status to 'collected'
         $specimen->testOrder->update(['status' => 'collected']);

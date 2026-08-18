@@ -15,7 +15,8 @@ import {
     User,
     Share2,
     Mail,
-    Phone
+    Phone,
+    Lock
 } from 'lucide-react';
 import { useState } from 'react';
 import { formatDate } from '@/Utils/dateUtils';
@@ -32,6 +33,7 @@ interface Patient {
     first_name: string;
     last_name: string;
     patient_id: string;
+    patient_type?: string;
 }
 
 interface Test {
@@ -45,6 +47,9 @@ interface TestOrder {
     order_number: string;
     patient: Patient;
     test: Test;
+    price?: string;
+    discount?: string;
+    amount_paid?: string;
 }
 
 interface TestResult {
@@ -74,6 +79,7 @@ interface GroupedResult {
     verified_at: string | null;
     is_abnormal: boolean;
     created_at: string;
+    hospitalBlocked?: boolean;
 }
 
 interface PaginatedResults {
@@ -84,7 +90,7 @@ interface PaginatedResults {
 
 export default function Index({ auth, results, filters }: PageProps<{
     results: PaginatedResults;
-    filters: { search?: string };
+    filters: { search?: string; patient_type?: string };
 }>) {
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
     const [sharingResult, setSharingResult] = useState<GroupedResult | null>(null);
@@ -92,9 +98,36 @@ export default function Index({ auth, results, filters }: PageProps<{
         email: '',
     });
 
+    const checkIsRestricted = (group: GroupedResult) => {
+        if (group.hospitalBlocked) return true;
+        
+        const isWalkIn = group.patient?.patient_type === 'walk-in' || group.results[0]?.test_order?.patient?.patient_type === 'walk-in';
+        if (!isWalkIn) return false;
+
+        const orderMap = new Map();
+        group.results.forEach((r: any) => {
+            if (r.test_order) {
+                orderMap.set(r.test_order.id, r.test_order);
+            }
+        });
+        const uniqueOrders = Array.from(orderMap.values());
+        const totalPrice = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.price || '0'), 0);
+        const totalDiscount = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.discount || '0'), 0);
+        const totalPaid = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.amount_paid || '0'), 0);
+        const balanceDue = Math.max(0, (totalPrice - totalDiscount) - totalPaid);
+
+        return balanceDue > 0.01;
+    };
+
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
-        router.get(route('test-results.index'), { search: searchTerm }, { preserveState: true });
+        router.get(route('test-results.index'), { ...filters, search: searchTerm }, { preserveState: true });
+    };
+
+    const handlePatientTypeFilter = (patientType: string) => {
+        const newFilters: typeof filters = { ...filters, patient_type: patientType };
+        if (patientType === 'all') delete newFilters.patient_type;
+        router.get(route('test-results.index'), newFilters, { preserveState: true });
     };
 
     const handleDownloadPdf = (orderNumber: string) => {
@@ -128,7 +161,7 @@ export default function Index({ auth, results, filters }: PageProps<{
 
         // Fallback for desktop or unsupported browsers
         let finalPdfUrl = `${window.location.protocol}//${window.location.host}${pdfUrl}`;
-        
+
         try {
             // Fetch a zipped version for desktop to trigger easier download
             const zipResponse = await axios.get(route('test-results.zip', orderSuffix));
@@ -180,23 +213,49 @@ export default function Index({ auth, results, filters }: PageProps<{
 
             <div className="py-12 bg-white min-h-screen">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-6">
-                    <div className="flex justify-between items-center bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border dark:border-gray-700">
-                        <div className="flex items-center space-x-4 flex-1">
-                            <form onSubmit={handleSearch} className="relative w-full max-w-md">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                                <TextInput
-                                    className="pl-10 w-full"
-                                    placeholder="Search by patient or ID..."
-                                    value={searchTerm}
-                                    onChange={(e) => setSearchTerm(e.target.value)}
-                                />
-                            </form>
-                        </div>
-                        <div className="flex gap-4">
+                    <div className="flex flex-col gap-6 bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border dark:border-gray-700">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <div className="flex items-center space-x-4 flex-1 w-full max-w-md">
+                                <form onSubmit={handleSearch} className="relative w-full">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                                    <TextInput
+                                        className="pl-10 w-full"
+                                        placeholder="Search by patient or ID..."
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                    />
+                                </form>
+                            </div>
                             <div className="flex items-center text-sm text-gray-500">
                                 <Activity className="h-4 w-4 mr-2 text-indigo-500" />
                                 <strong>{results.total}</strong> Total Results
                             </div>
+                        </div>
+
+                        {/* Patient Type Filters as Buttons */}
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none border-t border-gray-100 dark:border-gray-800 pt-4 -mx-6 px-6">
+                            {[
+                                { value: 'all', label: 'All Patients' },
+                                { value: 'walk-in', label: 'Walk-in' },
+                                { value: 'referred', label: 'Doctor Referred' },
+                                { value: 'hmo', label: 'HMO' }
+                            ].map((type) => {
+                                const isActive = (filters.patient_type || 'all') === type.value;
+                                return (
+                                    <button
+                                        key={type.value}
+                                        type="button"
+                                        onClick={() => handlePatientTypeFilter(type.value)}
+                                        className={`px-4 py-2 text-xs font-bold whitespace-nowrap border-b-2 transition-all duration-200 ${
+                                            isActive
+                                                ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400 font-black'
+                                                : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600'
+                                        }`}
+                                    >
+                                        {type.label}
+                                    </button>
+                                );
+                            })}
                         </div>
                     </div>
 
@@ -283,13 +342,7 @@ export default function Index({ auth, results, filters }: PageProps<{
                                             {formatDate(group.created_at)}
                                         </div>
                                         <div className="flex gap-1">
-                                            <button
-                                                onClick={() => handleDownloadPdf(group.order_number)}
-                                                className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 hover:text-indigo-600 transition-colors"
-                                                title="Download PDF Report"
-                                            >
-                                                <Download className="h-4 w-4" />
-                                            </button>
+
                                             <Link
                                                 href={route('test-results.show', group.order_number.replace('/', '-'))}
                                                 className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 hover:text-indigo-600 transition-colors"
@@ -297,20 +350,31 @@ export default function Index({ auth, results, filters }: PageProps<{
                                             >
                                                 <Eye className="h-4 w-4" />
                                             </Link>
-                                            <button
-                                                onClick={() => handleWhatsAppShare(group)}
-                                                className="p-1.5 rounded hover:bg-green-50 dark:hover:bg-green-900/20 text-gray-400 hover:text-green-600 transition-colors"
-                                                title="Share via WhatsApp"
-                                            >
-                                                <Phone className="h-4 w-4" />
-                                            </button>
-                                            <button
-                                                onClick={() => setSharingResult(group)}
-                                                className="p-1.5 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20 text-gray-400 hover:text-blue-600 transition-colors"
-                                                title="Share via Email"
-                                            >
-                                                <Mail className="h-4 w-4" />
-                                            </button>
+                                            {checkIsRestricted(group) ? (
+                                                <span 
+                                                    className="p-1.5 text-red-500 flex items-center" 
+                                                    title={group.hospitalBlocked ? "Locked - Hospital is blocked" : "Locked - Walk-in patient has unpaid balance"}
+                                                >
+                                                    <Lock className="h-4 w-4 animate-pulse" />
+                                                </span>
+                                            ) : (
+                                                <>
+                                                    <button
+                                                        onClick={() => handleWhatsAppShare(group)}
+                                                        className="p-1.5 rounded hover:bg-green-50 dark:hover:bg-green-900/20 text-gray-400 hover:text-green-600 transition-colors"
+                                                        title="Share via WhatsApp"
+                                                    >
+                                                        <Phone className="h-4 w-4" />
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setSharingResult(group)}
+                                                        className="p-1.5 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20 text-gray-400 hover:text-blue-600 transition-colors"
+                                                        title="Share via Email"
+                                                    >
+                                                        <Mail className="h-4 w-4" />
+                                                    </button>
+                                                </>
+                                            )}
                                         </div>
                                     </div>
                                 </div>

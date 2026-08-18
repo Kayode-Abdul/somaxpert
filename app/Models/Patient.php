@@ -46,6 +46,28 @@ class Patient extends Model
     }
 
 
+    protected $appends = ['age'];
+
+    public function getAgeAttribute()
+    {
+        if (!$this->date_of_birth) return 'N/A';
+        $dob = \Carbon\Carbon::parse($this->date_of_birth);
+        $diff = $dob->diff(now());
+
+        $years = $diff->y;
+        $months = $diff->m;
+        $days = $diff->d;
+
+        if ($years > 0) {
+            return $months > 0 ? $years . ' Yrs ' . $months . ' Mos' : $years . ' Yrs';
+        }
+        if ($months > 0) {
+            return $days > 0 ? $months . ' Mos ' . $days . ' Days' : $months . ' Mos';
+        }
+        if ($days > 0) return $days . ' Days';
+        return 'Newborn';
+    }
+
     protected $fillable = [
         'patient_type',
         'patient_id',
@@ -67,6 +89,7 @@ class Patient extends Model
         'marital_status',
         'next_of_kin',
         'next_of_kin_phone',
+        'guardian_phone',
         'height',
         'weight',
         'bmi',
@@ -79,6 +102,7 @@ class Patient extends Model
         'age_weeks',
         'age_days',
         'is_active',
+        'wallet_balance',
     ];
 
     protected $casts = [
@@ -87,11 +111,17 @@ class Patient extends Model
         'height' => 'decimal:2',
         'weight' => 'decimal:2',
         'bmi' => 'decimal:2',
+        'wallet_balance' => 'decimal:2',
     ];
 
     public function testOrders()
     {
         return $this->hasMany(TestOrder::class);
+    }
+
+    public function walletTransactions()
+    {
+        return $this->hasMany(PatientWalletTransaction::class)->latest();
     }
 
     public function hospital()

@@ -14,9 +14,24 @@ trait HandlesImages
     {
         if (!$path) return null;
 
+        $cleanPath = $path;
+        
+        // If it's an absolute URL, safely extract only the path component
+        if (filter_var($path, FILTER_VALIDATE_URL)) {
+            $parsed = parse_url($path, PHP_URL_PATH);
+            if ($parsed) {
+                $cleanPath = $parsed;
+            }
+        }
+
+        // Clean relative traversals like ../../../
+        $cleanPath = preg_replace('/(\.\.\/)+/', '', $cleanPath);
+
         // Clean path to be relative to the public storage root
-        $cleanPath = str_replace(['storage/', '/storage/'], '', $path);
+        $cleanPath = str_replace(['storage/', '/storage/'], '', $cleanPath);
         $cleanPath = ltrim($cleanPath, '/');
+
+        \Log::info("ImageToBase64 Debug: Incoming [{$path}] Parsed [{$cleanPath}]");
 
         // Attempt 1: Try multiple disks and path combinations
         $disks = ['public_html', 'public'];
@@ -40,15 +55,18 @@ trait HandlesImages
 
         // Attempt 2: Direct filesystem paths (multiple variations)
         $potentialPaths = [
+            public_path($cleanPath),
             public_path('storage/' . $cleanPath),
             storage_path('app/public/' . $cleanPath),
             storage_path($cleanPath),
+            storage_path('public/' . $cleanPath),
             base_path('storage/app/public/' . $cleanPath),
-            base_path($cleanPath),
-            // Custom live server paths
-            '/home/lbvimeolt/labcheck.wandgits.com.ng/storage/app/public/' . $cleanPath,
-            '/home/lbvimeolt/labcheck.wandgits.com.ng/storage/' . $cleanPath,
-            '/home/lbvimeolt/labcheck.wandgits.com.ng/public_html/storage/' . $cleanPath,
+            base_path('storage/public/' . $cleanPath),
+            base_path('storage/' . $cleanPath),
+            base_path('public/' . $cleanPath),
+            // Legacy fallbacks
+            '/home/lbvirgt/ndgits.com.ng/storage/public/' . $cleanPath,
+            '/home/lbvimegt/lims-laravel/storage/public/' . $cleanPath,
         ];
 
         foreach ($potentialPaths as $absPath) {

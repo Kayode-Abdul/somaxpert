@@ -20,17 +20,63 @@ use Illuminate\Support\Facades\Route;
 // Gate::define('access-super-admin', function ($user) {
 //     return (bool) $user->is_super_admin;
 // });
+//run migration
+// use Illuminate\Support\Facades\Artisan;
 
+// Route::get('/__migrate', function () {
+//     Artisan::call('migrate', ['--force' => true]);
+//     return Artisan::output();
+// });
 use Inertia\Inertia;
 
 Route::get('/', function () {
-    return redirect()->route('login');
+    return Inertia::render('Welcome');
 });
+
+Route::get('/desktop-welcome', function () {
+    return Inertia::render('DesktopWelcome');
+});
+
+Route::get('/purchase-key', [\App\Http\Controllers\Auth\RegisteredUserController::class, 'purchaseShow'])
+    ->name('purchase-key.show');
+Route::post('/purchase-key/checkout', [\App\Http\Controllers\Auth\RegisteredUserController::class, 'purchaseCheckout'])
+    ->name('purchase-key.checkout');
+
+// Temporary route to clear Laravel Caches
+Route::get('/clear-cache', function () {
+    \Illuminate\Support\Facades\Artisan::call('cache:clear');
+    \Illuminate\Support\Facades\Artisan::call('config:clear');
+    \Illuminate\Support\Facades\Artisan::call('route:clear');
+    \Illuminate\Support\Facades\Artisan::call('view:clear');
+    
+    return 'Laravel caches have been successfully cleared!';
+});
+
+// Temporary route to debug Trait Error
+Route::get('/debug-trait', function () {
+    if (trait_exists('App\Traits\HandlesImages')) {
+        $reflector = new ReflectionClass('App\Traits\HandlesImages');
+        return "The trait is currently being loaded from: " . $reflector->getFileName();
+    }
+    return 'Trait is not automatically loaded on this route, meaning the conflict is likely inside TestResultController itself.';
+});
+
+// Public Receipt Print/Download Routes
+Route::get('test-orders/batch/{orderNumber}/receipt', [\App\Http\Controllers\TestOrderController::class, 'generateReceipt'])
+    ->name('test-orders.receipt')->where('orderNumber', '.*');
+Route::get('test-orders/batch/{orderNumber}/receipt/view', [\App\Http\Controllers\TestOrderController::class, 'viewReceipt'])
+    ->name('test-orders.receipt-view')->where('orderNumber', '.*');
 
 Route::get('/dashboard', [\App\Http\Controllers\DashboardController::class, 'index'])
     ->middleware(['auth', 'verified'])->name('dashboard');
+Route::get('/dashboard/test-patient-count', [\App\Http\Controllers\DashboardController::class, 'getTestPatientCount'])
+    ->middleware(['auth', 'verified'])->name('dashboard.test-patient-count');
 
 Route::middleware('auth')->group(function () {
+    // OTP Verification
+    Route::post('/otp/send', [\App\Http\Controllers\Auth\OtpVerificationController::class, 'send'])->name('otp.send');
+    Route::post('/otp/verify', [\App\Http\Controllers\Auth\OtpVerificationController::class, 'verify'])->name('otp.verify');
+
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::post('/profile/lab-logo', [ProfileController::class, 'updateLabLogo'])->name('profile.lab-logo.update');
@@ -48,6 +94,8 @@ Route::middleware('auth')->group(function () {
             Route::resource('labs', \App\Http\Controllers\SuperAdmin\LabController::class);
             Route::resource('access-keys', \App\Http\Controllers\SuperAdmin\AccessKeyController::class);
             Route::post('labs/{lab}/verify-payment', [\App\Http\Controllers\SuperAdmin\DashboardController::class, 'verifyPayment'])->name('labs.verify-payment');
+            Route::get('settings', [\App\Http\Controllers\SuperAdmin\SettingController::class, 'index'])->name('settings.index');
+            Route::post('settings', [\App\Http\Controllers\SuperAdmin\SettingController::class, 'update'])->name('settings.update');
         }
     );
 
@@ -57,15 +105,18 @@ Route::middleware('auth')->group(function () {
             Route::resource('patients', \App\Http\Controllers\PatientController::class);
             Route::resource('appointments', \App\Http\Controllers\AppointmentController::class);
             Route::resource('test-orders', \App\Http\Controllers\TestOrderController::class);
-            Route::resource('test-results', \App\Http\Controllers\TestResultController::class);
-            Route::resource('samples', \App\Http\Controllers\SpecimenController::class);
-            Route::resource('payments', \App\Http\Controllers\PaymentController::class);
-            Route::post('payments/batch', [\App\Http\Controllers\PaymentController::class, 'storeBatch'])->name('payments.store-batch');
             Route::post('test-results/{test_result}/verify', [\App\Http\Controllers\TestResultController::class, 'verify'])->name('test-results.verify');
             Route::get('test-results/pdf/{orderNumber}', [\App\Http\Controllers\TestResultController::class, 'downloadPdf'])->name('test-results.pdf')->where('orderNumber', '.*');
             Route::get('test-results/zip/{orderNumber}', [\App\Http\Controllers\TestResultController::class, 'generateZip'])->name('test-results.zip')->where('orderNumber', '.*');
             Route::post('test-results/{test_result}/email', [\App\Http\Controllers\TestResultController::class, 'email'])->name('test-results.email');
             Route::post('test-results/log-print', [\App\Http\Controllers\TestResultController::class, 'logPrint'])->name('test-results.log-print');
+            Route::post('test-results/upload-image', [\App\Http\Controllers\TestResultController::class, 'uploadImage'])->name('test-results.upload-image');
+            Route::get('test-results/images-list', [\App\Http\Controllers\TestResultController::class, 'getImagesList'])->name('test-results.images-list');
+
+            Route::resource('test-results', \App\Http\Controllers\TestResultController::class);
+            Route::resource('samples', \App\Http\Controllers\SpecimenController::class);
+            Route::resource('payments', \App\Http\Controllers\PaymentController::class);
+            Route::post('payments/batch', [\App\Http\Controllers\PaymentController::class, 'storeBatch'])->name('payments.store-batch');
 
             // Staff Signature Upload (accessible by pathologists & admins)
             Route::post('staff/{staff}/signature', [\App\Http\Controllers\StaffController::class, 'updateSignature'])->name('staff.update-signature');
@@ -107,18 +158,21 @@ Route::middleware('auth')->group(function () {
 
                     // Hospitals & Doctors
                     Route::get('hospitals/{hospital}/account', [\App\Http\Controllers\HospitalController::class, 'account'])->name('hospitals.account');
+                    Route::post('hospitals/{hospital}/toggle-receipt-block', [\App\Http\Controllers\HospitalController::class, 'toggleReceiptBlock'])->name('hospitals.toggle-receipt-block');
                     Route::resource('hospitals', \App\Http\Controllers\HospitalController::class);
                     Route::resource('doctors', \App\Http\Controllers\DoctorController::class);
                     Route::resource('patient-classifications', \App\Http\Controllers\PatientClassificationController::class);
                     Route::resource('hmos', \App\Http\Controllers\HmoController::class);
                     Route::resource('test-hmo-prices', \App\Http\Controllers\TestHmoPriceController::class);
                     Route::resource('sensitivities', \App\Http\Controllers\SensitivityController::class)->except(['create', 'edit', 'show']);
+                    Route::resource('culture-isolates', \App\Http\Controllers\CultureIsolateController::class)->except(['create', 'edit', 'show']);
 
                     // Accounting
                     Route::get('accounting', [\App\Http\Controllers\AccountingController::class, 'index'])->name('accounting.index');
                     Route::get('accounting/source-patients', [\App\Http\Controllers\AccountingController::class, 'getSourcePatients'])->name('accounting.source-patients');
                     Route::get('accounting/export-pdf', [\App\Http\Controllers\AccountingController::class, 'exportSourcePdf'])->name('accounting.export-pdf');
                     Route::post('accounting/batch-pay', [\App\Http\Controllers\AccountingController::class, 'batchPaySource'])->name('accounting.batch-pay');
+                    Route::post('accounting/batch-discount', [\App\Http\Controllers\AccountingController::class, 'batchDiscountSource'])->name('accounting.batch-discount');
                     Route::post('expenses', [\App\Http\Controllers\AccountingController::class, 'storeExpense'])->name('expenses.store');
                     Route::delete('expenses/{expense}', [\App\Http\Controllers\AccountingController::class, 'destroyExpense'])->name('expenses.destroy');
                 }

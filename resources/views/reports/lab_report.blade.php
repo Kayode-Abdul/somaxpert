@@ -23,6 +23,20 @@
             padding: 0;
         }
 
+        .watermark {
+            position: fixed;
+            top: 40%;
+            left: 50%;
+            transform: translate(-50%, -50%) rotate(-45deg);
+            font-size: 60px;
+            font-weight: bold;
+            color: rgba(200, 200, 200, 0.25);
+            text-align: center;
+            z-index: -10;
+            white-space: nowrap;
+            width: 100%;
+        }
+
         /* Fixed header sits in the top margin area */
         .header {
             position: fixed;
@@ -43,6 +57,16 @@
             width: calc(100% + 30mm);
             height: {{ $lab->pdf_margin_bottom ?? 45 }}mm;
             text-align: center;
+            padding: 0;
+            margin: 0;
+        }
+        .footer img {
+            display: block;
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
         }
 
         .main-content {
@@ -85,6 +109,7 @@
             margin: 0;
             padding: 0;
             border-spacing: 0;
+            table-layout: fixed;
         }
 
         table.result-table th, 
@@ -97,6 +122,22 @@
             color: #000;
             margin: 0;
             vertical-align: top;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: break-word;
+        }
+
+        /* Ensure images inside notes don't exceed page width */
+        .notes-content img {
+            max-width: 100% !important;
+            height: auto !important;
+            display: block;
+        }
+
+        table.result-table th, 
+        table.result-table td {
+            word-wrap: break-word;
+            overflow-wrap: break-word;
         }
 
         table.result-table th {
@@ -158,7 +199,23 @@
                 display: block !important; /* Show normal flow logic */
             }
         }
-    </style>
+    .footer-image-container {
+    position: relative;
+    width: 100%;
+    height: auto;
+}
+.order-number-overlay {
+    position: absolute;
+    top: 8px;
+    right: 16px;
+    font-size: 10px;
+    font-weight: bold;
+    color: #6b7280;
+    background-color: rgba(255, 255, 255, 0.7);
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+</style>
 </head>
 
 <body>
@@ -173,7 +230,14 @@
 
     <div class="footer">
         @if(isset($lab) && isset($lab->footer_base64) && $lab->footer_base64)
-        <img src="{{ $lab->footer_base64 }}" style="width: 100%; height: 100%; object-fit: contain;">
+            <div class="footer-image-container">
+                <img src="{{ $lab->footer_base64 }}" style="width: 100%; height: 100%; object-fit: contain;">
+                <div class="order-number-overlay">{{ $orderNumber }}</div>
+            </div>
+        @else
+            <div style="text-align: center; font-size: 10px; color: #6b7280;">
+                ID: {{ $orderNumber }}
+            </div>
         @endif
     </div>
 
@@ -184,13 +248,28 @@
                     @php
                     $firstOrder = $results->first()->testOrder;
                     $patient = $firstOrder->patient;
-                    $dob = \Carbon\Carbon::parse($patient->date_of_birth);
-                    $now = now();
-                    $diff = $dob->diff($now);
-                    $ageString = '';
-                    if ($diff->y > 0) $ageString .= $diff->y . 'y ';
-                    if ($diff->m > 0) $ageString .= $diff->m . 'm ';
-                    if ($diff->d > 0 || $ageString == '') $ageString .= $diff->d . 'd';
+                    if (empty($patient->date_of_birth)) {
+                        $ageString = 'N/A';
+                    } else {
+                        $dob = \Carbon\Carbon::parse($patient->date_of_birth);
+                        $now = now();
+                        $diff = $dob->diff($now);
+                        $parts = [];
+                        if ($diff->y > 0) {
+                            $parts[] = $diff->y . ' Year' . ($diff->y > 1 ? 's' : '');
+                            if ($diff->m > 0) {
+                                $parts[] = $diff->m . ' Month' . ($diff->m > 1 ? 's' : '');
+                            }
+                        } elseif ($diff->m > 0) {
+                            $parts[] = $diff->m . ' Month' . ($diff->m > 1 ? 's' : '');
+                            if ($diff->d > 0) {
+                                $parts[] = $diff->d . ' Day' . ($diff->d > 1 ? 's' : '');
+                            }
+                        } else {
+                            $parts[] = $diff->d . ' Day' . ($diff->d != 1 ? 's' : '');
+                        }
+                        $ageString = implode(', ', $parts);
+                    }
                     @endphp
                     <strong>Patient Name:</strong> {{ $patient->first_name }} {{ $patient->last_name }}<br>
                     <strong>Patient ID:</strong> {{ $patient->patient_id }}<br>
@@ -235,7 +314,7 @@
                     @php $isChildTest = !empty($result->testOrder->test->parent_id); @endphp
                     <tr>
                         @if($isChildTest)
-                        <td style="font-weight: 600; color: #374151; text-transform: uppercase; font-size: 9px; font-style: italic;">
+                        <td style="font-weight: bold; color: #000; text-transform: uppercase; font-size: 9px; font-style: italic;">
                             {{ $result->testOrder->test->test_name }}
                         </td>
                         @else
@@ -280,25 +359,110 @@
                     $lastSubName = $currentSubName;
                     @endphp
                     <tr>
-                        <td style="font-size: 10px; font-style: italic; color: #4b5563; vertical-align: top;">
+                        <td style="font-size: 10px; font-weight: bold; font-style: italic; color: #000; vertical-align: top;">
                             {{ $displaySubName }}
                         </td>
-                        <td style="font-size: 10px; vertical-align: top; white-space: pre-wrap; text-align: left;" class="{{ ($sub['is_abnormal'] ?? false) ? 'abnormal' : '' }}">{{ $sub['value'] ?? '' }}</td>
-                        <td style="font-size: 10px; color: #6b7280; text-align: right;">
+                        <td style="font-size: 10px; font-weight: bold; color: #000; vertical-align: top; white-space: pre-wrap; text-align: left;" class="{{ ($sub['is_abnormal'] ?? false) ? 'abnormal' : '' }}">{{ $sub['value'] ?? '' }}</td>
+                        <td style="font-size: 10px; font-weight: bold; color: #000; text-align: right;">
                             {{ $sub['reference_range'] ?? $sub['reference_value'] ?? '' }} {{ $sub['units'] ?? '' }}
                         </td>
                     </tr>
+                    @if(isset($sub['additional_ranges']) && is_array($sub['additional_ranges']))
+                        @foreach($sub['additional_ranges'] as $ar)
+                            <tr>
+                                <td></td>
+                                <td></td>
+                                <td style="font-size: 10px; color: #666; text-align: right;">
+                                    {{ $ar['range'] ?? $ar['reference_range'] ?? '' }} {{ $ar['units'] ?? '' }}
+                                </td>
+                            </tr>
+                        @endforeach
+                    @endif
+                    @if(isset($sub['child_results']) && is_array($sub['child_results']))
+                        @foreach($sub['child_results'] as $child)
+                            <tr>
+                                <td></td>
+                                <td style="font-size: 10px; font-weight: bold; color: #000; vertical-align: top; white-space: pre-wrap; text-align: left;" class="{{ ($child['is_abnormal'] ?? false) ? 'abnormal' : '' }}">
+                                    {{ $child['value'] ?? '' }}
+                                </td>
+                                <td style="font-size: 10px; font-weight: bold; color: #000; text-align: right;">
+                                    {{ $child['reference_range'] ?? $child['reference_value'] ?? '' }} {{ $child['units'] ?? '' }}
+                                </td>
+                            </tr>
+                        @endforeach
+                    @endif
                     @endforeach
                     @endif
-                    <tr><td colspan="3" style="border: none; padding: 0; line-height: 1px; font-size: 1px; height: 1px;">&nbsp;</td></tr>
+                    @php
+                    $cultureIsolatesList = [];
+                    $cultureIsolates = is_string($result->culture_isolates) ? json_decode($result->culture_isolates, true) : $result->culture_isolates;
+                    if (!empty($cultureIsolates) && is_array($cultureIsolates)) {
+                        foreach ($cultureIsolates as $ci) {
+                            $label = $ci['name'] ?? $ci['isolate_name'] ?? '';
+                            $parasite = $ci['parasite_name'] ?? '';
+                            if ($label) {
+                                $cultureIsolatesList[] = ['label' => $label, 'parasite' => $parasite];
+                            }
+                        }
+                    }
+                    @endphp
+                    @if(count($cultureIsolatesList) > 0)
+                    <tr>
+                        <td style="font-weight: bold; font-style: italic; text-transform: uppercase; font-size: 10px; vertical-align: top; padding-top: 4px;">Culture Isolate</td>
+                        <td style="font-weight: bold; font-style: italic; font-size: 10px; white-space: pre-wrap; text-align: left; word-break: break-word; vertical-align: top; padding-top: 4px;">
+                            @foreach($cultureIsolatesList as $index => $ci)
+                                <div>{{ $ci['label'] }}{{ $ci['parasite'] ? ' (' . $ci['parasite'] . ')' : '' }}</div>
+                            @endforeach
+                        </td>
+                        <td></td>
+                    </tr>
+                    @endif
+                    @php
+                    $sensitivitiesList = [];
+                    $sensitivities = is_string($result->sensitivities) ? json_decode($result->sensitivities, true) : $result->sensitivities;
+                    if (!empty($sensitivities) && is_array($sensitivities)) {
+                        foreach ($sensitivities as $s) {
+                            $label = $s['name'] ?? $s['sensitivity_name'] ?? '';
+                            $type = $s['type'] ?? 'text';
+                            $valRaw = $s['value'] ?? '';
+                            $val = '';
+                            if ($type === 'number') {
+                                $intVal = intval($valRaw);
+                                $val = $intVal === 0 ? 'R' : str_repeat('+', max(0, $intVal));
+                            } else {
+                                $val = $valRaw;
+                            }
+                            if ($label) {
+                                $sensitivitiesList[] = ['label' => $label, 'val' => $val];
+                            }
+                        }
+                    }
+                    @endphp
+                    @if(count($sensitivitiesList) > 0)
+                    <tr>
+                        <td style="font-weight: bold; text-transform: uppercase; font-size: 10px; vertical-align: top; padding-top: 4px;">Sensitivity</td>
+                        <td style="font-weight: bold; font-size: 10px; text-align: left; vertical-align: top; padding-top: 4px;">
+                            @php
+                                $sensStrings = [];
+                                foreach($sensitivitiesList as $s) {
+                                    $sensStrings[] = $s['label'] . '[' . $s['val'] . ']';
+                                }
+                                echo implode(', ', $sensStrings);
+                            @endphp
+                        </td>
+                        <td></td>
+                    </tr>
+                    @endif
                     @endforeach
+
+
                 </tbody>
             </table>
 
             @foreach($results as $result)
             @if($result->notes)
-            <div style="margin-top: 15px; border-top: 1px dashed #eee; padding-top: 10px; margin-bottom: 20px;">
-                <div style="font-size: 11px; font-weight: bold; color: #4b5563; margin-bottom: 5px;">Comment:</div>
+            <div style="margin-top: 15px; border-top: 1px dashed #eee; padding-top: 10px; margin-bottom: 20px;" class="notes-content">
+                <!-- <div style="font-size: 11px; font-weight: bold; color: #4b5563; margin-bottom: 5px;">Comment:</div> -->
                 <div style="font-size: 11px; color: #1f2937;">{!! $result->notes !!}</div>
             </div>
             @endif
@@ -307,6 +471,22 @@
             @php
             $verifiedResult = $results->first(fn($r) => $r->verified_at !== null && $r->verifiedBy);
             $verifiedBy = $verifiedResult ? $verifiedResult->verifiedBy : null;
+            $deptName = $results->first()->testOrder->test->department ?? '';
+            
+            $shouldHideSignatureBlock = false;
+            if (isset($lab) && is_array($lab->hidden_signature_departments)) {
+                $rule = collect($lab->hidden_signature_departments)->first(function($d) use ($deptName) {
+                    return strcasecmp($d['name'] ?? '', $deptName) === 0;
+                });
+                
+                if ($rule) {
+                    if (!empty($rule['hide_when_verified'])) {
+                        $shouldHideSignatureBlock = true;
+                    } else {
+                        $shouldHideSignatureBlock = !$verifiedBy;
+                    }
+                }
+            }
             @endphp
 
             <!-- PDF ONLY SIGNATURE (Normal Flow, same row as QR) -->
@@ -321,12 +501,12 @@
                             @endif
                         </td>
                         <td style="width: 50%; text-align: right; vertical-align: bottom; border: none; padding: 0;">
+                            @if(!$shouldHideSignatureBlock)
                             @if($verifiedBy)
                                 <div style="text-align: center; min-width: 180px; float: right; margin-top: 10px; position: relative;">
                                     @if($verifiedBy)
                                         <div style="padding-top: 40px;">
                                             <strong style="font-size: 8px; display: block; color: #000; text-transform: uppercase;">MED. LAB. SCIENTIST.</strong>
-                                            <span style="font-size: 8px; color: #000;">{{ $verifiedBy->first_name }} {{ $verifiedBy->last_name }}</span>
                                         </div>
                                         
                                         @if($verifiedBy->signature_base64)
@@ -347,6 +527,7 @@
                                 </div>
                             </div>
                             @endif
+                            @endif
                         </td>
                     </tr>
                 </table>
@@ -363,6 +544,7 @@
                             @endif
                         </td>
                         <td style="width: 50%; text-align: right; vertical-align: bottom; border: none; padding: 0;">
+                            @if(!$shouldHideSignatureBlock)
                             @if($verifiedBy)
                                 <div style="text-align: center; min-width: 180px; float: right;">
                                     @if($verifiedBy->signature_base64)
@@ -374,7 +556,6 @@
                                     @endif
                                     <div style="text-align: center; padding-top: 2px; min-width: 150px;">
                                         <strong style="font-size: 8px; display: block; color: #000;">MED. LAB. SCIENTIST.</strong>
-                                        <span style="font-size: 8px; color: #000;">{{ $verifiedBy->first_name }} {{ $verifiedBy->last_name }}</span>
                                     </div>
                                 </div>
                             @else
@@ -383,6 +564,7 @@
                                     <strong style="font-size: 8px; display: block; color: #000;">MED. LAB. SCIENTIST.</strong>
                                 </div>
                             </div>
+                            @endif
                             @endif
                         </td>
                     </tr>

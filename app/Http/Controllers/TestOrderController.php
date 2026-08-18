@@ -18,6 +18,19 @@ use App\Traits\HandlesImages;
 class TestOrderController extends Controller
 {
     use HandlesImages;
+
+    /**
+     * Generate a unique payment ID with collision retry.
+     */
+    private function generateUniquePaymentId(): string
+    {
+        do {
+            $id = 'PAY-' . strtoupper(\Illuminate\Support\Str::random(12));
+        } while (\App\Models\Payment::withTrashed()->where('payment_id', $id)->exists());
+
+        return $id;
+    }
+
     public function index(Request $request)
     {
         $this->authorize('orders.view');
@@ -26,6 +39,21 @@ class TestOrderController extends Controller
 
         if ($request->filled('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
+        }
+
+        if ($request->filled('patient_type') && $request->patient_type !== 'all') {
+            $patientType = $request->patient_type;
+            $query->where(function ($q) use ($patientType) {
+                $q->where('patient_type', $patientType)
+                  ->orWhere(function ($sq) use ($patientType) {
+                      $sq->where(function ($inner) {
+                          $inner->whereNull('patient_type')
+                                ->orWhere('patient_type', '');
+                      })->whereHas('patient', function ($pq) use ($patientType) {
+                          $pq->where('patient_type', $patientType);
+                      });
+                  });
+            });
         }
 
         if ($request->filled('search')) {
@@ -63,7 +91,7 @@ class TestOrderController extends Controller
         ->groupBy('order_number', 'patient_id');
 
         $groupedOrders = $query->orderByRaw('SUBSTRING_INDEX(order_number, "/", -1) DESC')
-            ->orderByRaw('CAST(SUBSTRING_INDEX(order_number, "/", 1) AS UNSIGNED) DESC')
+            ->orderByRaw('CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(order_number, "/", 1), "-", -1) AS UNSIGNED) DESC')
             ->orderBy('ordered_at', 'desc')
             ->paginate(15)
             ->withQueryString();
@@ -71,14 +99,17 @@ class TestOrderController extends Controller
         // Eager load relations for the paginated items
         $groupedOrders->load(['patient', 'orderedBy', 'hospital', 'doctor']);
 
-        // Get test names for each order
-        foreach ($groupedOrders as $order) {
-            $order->tests = TestOrder::where('order_number', $order->order_number)
-                ->with('test')
-                ->get()
-                ->pluck('test.test_name')
-                ->toArray();
+        // Get test names for each order using eager loading
+        $orderNumbers = $groupedOrders->pluck('order_number')->toArray();
+        $testsByOrder = TestOrder::whereIn('order_number', $orderNumbers)
+            ->with('test')
+            ->get()
+            ->groupBy('order_number');
 
+        foreach ($groupedOrders as $order) {
+            $order->tests = isset($testsByOrder[$order->order_number])
+                ? $testsByOrder[$order->order_number]->pluck('test.test_name')->toArray()
+                : [];
             // Calculate balance with explicit casting
             $paid = (float)($order->total_paid ?? 0);
             $price = (float)($order->total_price ?? 0);
@@ -126,7 +157,7 @@ class TestOrderController extends Controller
 
         return Inertia::render('TestOrders/Index', [
             'orders' => $groupedOrders,
-            'filters' => $request->only(['search', 'status']),
+            'filters' => $request->only(['search', 'status', 'patient_type']),
         ]);
     }
 
@@ -150,6 +181,40 @@ class TestOrderController extends Controller
         $totalPaid = $orders->sum('amount_paid');
         $balance = max(0, ($totalPrice - $totalDiscount) - $totalPaid);
 
+        // Fetch suggestions based on past results for these tests to prevent spelling errors
+        $testIds = $orders->pluck('test_id')->unique()->toArray();
+        $suggestions = [];
+        foreach ($testIds as $testId) {
+            $pastResults = \App\Models\TestResult::whereHas('testOrder', function ($q) use ($testId) {
+                $q->where('test_id', $testId);
+            })->select('result_value', 'subtest_results')->latest()->limit(200)->get();
+            
+            $mainResults = [];
+            $subResults = [];
+            
+            foreach ($pastResults as $res) {
+                if (!empty($res->result_value)) {
+                    $mainResults[] = $res->result_value;
+                }
+                if (!empty($res->subtest_results) && is_array($res->subtest_results)) {
+                    foreach ($res->subtest_results as $key => $sub) {
+                        if (isset($sub['value']) && !empty($sub['value'])) {
+                            $subResults[$key][] = $sub['value'];
+                        }
+                    }
+                }
+            }
+            
+            if (!empty($mainResults)) {
+                $suggestions[$testId]['main'] = array_values(array_unique($mainResults));
+            }
+            if (!empty($subResults)) {
+                foreach ($subResults as $key => $vals) {
+                    $suggestions[$testId]['sub'][$key] = array_values(array_unique($vals));
+                }
+            }
+        }
+
         return Inertia::render('TestOrders/Show', [
             'orderNumber' => $orderNumber,
             'patient' => $firstOrder->patient,
@@ -162,6 +227,8 @@ class TestOrderController extends Controller
             'sensitivities' => \App\Models\Sensitivity::where('lab_id', auth()->user()->lab_id)
                 ->where('is_active', true)
                 ->get(),
+            'cultureIsolates' => \App\Models\CultureIsolate::where('lab_id', auth()->user()->lab_id)
+                ->get(),
             'summary' => [
                 'totalPrice' => $totalPrice,
                 'totalDiscount' => $totalDiscount,
@@ -169,6 +236,8 @@ class TestOrderController extends Controller
                 'balance' => $balance,
                 'paymentStatus' => ($totalPrice - $totalDiscount) <= 0.001 ? 'paid' : ($balance <= 0.01 ? 'paid' : ($totalPaid > 0 ? 'partial' : 'pending')),
             ],
+            'suggestions' => $suggestions,
+            'hospitalBlocked' => $firstOrder->hospital ? $firstOrder->hospital->receipt_blocked : false,
         ]);
     }
 
@@ -244,6 +313,84 @@ class TestOrderController extends Controller
         ]);
     }
 
+    public function generateReceipt(string $orderNumber)
+    {
+        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'hospital', 'doctor'])
+            ->where('order_number', $orderNumber)
+            ->get();
+
+        if ($orders->isEmpty()) {
+            abort(404);
+        }
+
+        $lab = \App\Models\Lab::find($orders->first()->lab_id);
+        $lab->header_base64 = $this->imageToBase64($lab->header_image_path);
+        $lab->footer_base64 = $this->imageToBase64($lab->footer_image_path);
+        $lab->logo_base64 = $this->imageToBase64($lab->logo_path);
+
+        $totalPrice = $orders->sum('price');
+        $totalDiscount = $orders->sum('discount');
+        $totalPaid = $orders->sum('amount_paid');
+        $balance = max(0, ($totalPrice - $totalDiscount) - $totalPaid);
+        $payments = \App\Models\Payment::whereIn('test_order_id', $orders->pluck('id'))->with('processedBy')->get();
+        $receiptNumber = $payments->first()->payment_id ?? $orderNumber;
+
+        $pdf = Pdf::loadView('reports.receipt', [
+            'orders' => $orders,
+            'lab' => $lab,
+            'totalPrice' => $totalPrice,
+            'totalDiscount' => $totalDiscount,
+            'totalPaid' => $totalPaid,
+            'balance' => $balance,
+            'patient' => $orders->first()->patient,
+            'orderNumber' => $orderNumber,
+            'receiptNumber' => $receiptNumber,
+            'orderedAt' => $orders->first()->ordered_at,
+            'payments' => $payments,
+            'is_pdf' => true,
+        ]);
+
+        $patientName = Str::slug($orders->first()->patient->first_name . ' ' . $orders->first()->patient->last_name, '_');
+        $safeOrderNumber = str_replace('/', '-', $orderNumber);
+        return $pdf->download("Receipt_{$patientName}_{$safeOrderNumber}.pdf");
+    }
+
+    public function viewReceipt(string $orderNumber)
+    {
+        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'hospital', 'doctor'])
+            ->where('order_number', $orderNumber)
+            ->get();
+
+        if ($orders->isEmpty()) {
+            abort(404);
+        }
+
+        $lab = \App\Models\Lab::find($orders->first()->lab_id);
+        $lab->logo_base64 = $this->imageToBase64($lab->logo_path);
+        
+        $totalPrice = $orders->sum('price');
+        $totalDiscount = $orders->sum('discount');
+        $totalPaid = $orders->sum('amount_paid');
+        $balance = max(0, ($totalPrice - $totalDiscount) - $totalPaid);
+        $payments = \App\Models\Payment::whereIn('test_order_id', $orders->pluck('id'))->with('processedBy')->get();
+        $receiptNumber = $payments->first()->payment_id ?? $orderNumber;
+
+        return view('reports.receipt', [
+            'orders' => $orders,
+            'lab' => $lab,
+            'totalPrice' => $totalPrice,
+            'totalDiscount' => $totalDiscount,
+            'totalPaid' => $totalPaid,
+            'balance' => $balance,
+            'patient' => $orders->first()->patient,
+            'orderNumber' => $orderNumber,
+            'receiptNumber' => $receiptNumber,
+            'orderedAt' => $orders->first()->ordered_at,
+            'payments' => $payments,
+            'is_pdf' => false,
+        ]);
+    }
+
     public function create()
     {
         $this->authorize('orders.create');
@@ -272,8 +419,6 @@ class TestOrderController extends Controller
     {
         $this->authorize('orders.create');
         $validated = $request->validated();
-        // Manually merge sample_type since it might not be in the StoreTestOrderRequest yet
-        // Ideally we update the Request class, but for now we trust the controller modification or add it here
         $validated['sample_type'] = $request->input('sample_type');
 
         $patient = Patient::findOrFail($validated['patient_id']);
@@ -282,202 +427,258 @@ class TestOrderController extends Controller
         $discountInput = $validated['discount'] ?? 0;
         $discountType = $validated['discount_type'] ?? 'amount';
 
-        $totalPrice = 0;
-        foreach ($tests as $test) {
-            $patient_type = $validated['patient_type'] ?? $patient->patient_type;
-            $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $patient, $tests, $discountInput, $discountType) {
+            // Acquire a pessimistic lock on the Lab record.
+            // This forces any concurrent order creations for this lab to wait,
+            // strictly serializing order number and sample ID generation, preventing
+            // infinite loops and merged order batches!
+            $lab = \App\Models\Lab::where('id', auth()->user()->lab_id)->lockForUpdate()->first();
 
-            $price = $test->price_walk_in;
+            $totalPrice = 0;
+            foreach ($tests as $test) {
+                $patient_type = $validated['patient_type'] ?? $patient->patient_type;
+                $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
 
-            if ($patient_type === 'hmo' && $hmo_id) {
-                $hmoPrice = TestHmoPrice::where('test_id', $test->id)
-                    ->where('hmo_id', $hmo_id)
-                    ->first();
+                $price = $test->price_walk_in;
 
-                $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
-            }
-            elseif ($patient_type === 'referred') {
-                $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
-                $hospitalPrice = null;
-                if ($hospital_id) {
-                    $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)
-                        ->where('hospital_id', $hospital_id)
+                if ($patient_type === 'hmo' && $hmo_id) {
+                    $hmoPrice = \App\Models\TestHmoPrice::where('test_id', $test->id)
+                        ->where('hmo_id', $hmo_id)
                         ->first();
+
+                    $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
                 }
-                $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
-            }
-
-            $totalPrice += $price;
-        }
-
-        $totalDiscount = $discountType === 'percentage'
-            ? ($totalPrice * $discountInput) / 100
-            : $discountInput;
-
-        $remainingPayment = $validated['amount_paid'];
-        $createdOrders = 0;
-
-        // Generate ONE order number for the entire batch
-        // Generate order_number in ###/YY format (e.g., 001/26)
-        $yearShort = date('y');
-        $likePattern = '%/' . $yearShort;
-
-        $lastOrder = TestOrder::withoutGlobalScopes()->where('order_number', 'LIKE', $likePattern)
-            ->orderByRaw('CAST(SUBSTRING_INDEX(order_number, "/", 1) AS UNSIGNED) DESC')
-            ->first();
-
-        $sequence = $lastOrder
-            ? intval(explode('/', $lastOrder->order_number)[0]) + 1
-            : 1;
-
-        $batchOrderNumber = str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
-
-        // Ensure uniqueness
-        while (TestOrder::withoutGlobalScopes()->where('order_number', $batchOrderNumber)->exists()) {
-            $sequence++;
-            $batchOrderNumber = str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
-        }
-
-        // Calculate total price for proportional discount distribution
-        $totalPrice = 0;
-        foreach ($tests as $test) {
-            $patient_type = $validated['patient_type'] ?? $patient->patient_type;
-            $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
-
-            $price = $test->price_walk_in;
-
-            if ($patient_type === 'hmo' && $hmo_id) {
-                $hmoPrice = TestHmoPrice::where('test_id', $test->id)
-                    ->where('hmo_id', $hmo_id)
-                    ->first();
-
-                $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
-            }
-            elseif ($patient_type === 'referred') {
-                $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
-                $hospitalPrice = null;
-                if ($hospital_id) {
-                    $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)
-                        ->where('hospital_id', $hospital_id)
-                        ->first();
-                }
-                $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
-            }
-
-            $totalPrice += $price;
-        }
-
-        foreach ($tests as $test) {
-            $patient_type = $validated['patient_type'] ?? $patient->patient_type;
-            $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
-
-            // Calculate price based on patient type and HMO
-            $price = $test->price_walk_in;
-
-            if ($patient_type === 'hmo' && $hmo_id) {
-                $hmoPrice = TestHmoPrice::where('test_id', $test->id)
-                    ->where('hmo_id', $hmo_id)
-                    ->first();
-
-                $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
-            }
-            elseif ($patient_type === 'referred') {
-                $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
-                $hospitalPrice = null;
-                if ($hospital_id) {
-                    $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)
-                        ->where('hospital_id', $hospital_id)
-                        ->first();
-                }
-                $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
-            }
-
-            // Calculate proportional discount for this order
-            $orderDiscount = $totalPrice > 0 ? round(($price / $totalPrice) * $totalDiscount, 2) : 0;
-            $effectivePrice = max(0, $price - $orderDiscount);
-
-            // Determine payment for this specific order
-            if ($remainingPayment >= $effectivePrice) {
-                $paymentForOrder = $effectivePrice;
-                $paymentStatus = 'paid';
-            }
-            elseif ($remainingPayment > 0) {
-                $paymentForOrder = $remainingPayment;
-                $paymentStatus = 'partial';
-            }
-            else {
-                $paymentForOrder = 0;
-                $paymentStatus = 'pending';
-            }
-
-            $remainingPayment = max(0, $remainingPayment - $paymentForOrder);
-
-            $subtestSelections = $validated['subtest_selections'] ?? [];
-            $selectionsForThisTest = $subtestSelections[$test->id] ?? null;
-
-            $order = TestOrder::create([
-                'order_number' => $batchOrderNumber, // Same for all tests in batch
-                'patient_id' => $patient->id,
-                'patient_type' => $patient_type,
-                'hmo_id' => $hmo_id,
-                'test_id' => $test->id,
-                'hospital_id' => $validated['hospital_id'] ?? null,
-                'doctor_id' => $validated['doctor_id'] ?? null,
-                'price' => $price,
-                'discount' => $orderDiscount,
-                'amount_paid' => $paymentForOrder,
-                'payment_status' => $paymentStatus,
-                'status' => 'pending',
-                'ordered_by' => auth()->id(),
-                'ordered_at' => now(),
-                'notes' => $validated['notes'] ?? null,
-                'lab_id' => auth()->user()->lab_id,
-                'sample_type' => $validated['sample_type'] ?? null,
-                'discount_type' => $discountType,
-                'selected_subtests' => $selectionsForThisTest,
-            ]);
-
-            // Automatically create a Specimen record if sample_type is provided
-            if (!empty($validated['sample_type'])) {
-                $count = \App\Models\Specimen::withoutGlobalScopes()->whereDate('created_at', now()->today())->count() + 1;
-                $sampleId = 'SMP-' . now()->format('Ymd') . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
-
-                while (\App\Models\Specimen::withoutGlobalScopes()->where('sample_id', $sampleId)->exists()) {
-                    $count++;
-                    $sampleId = 'SMP-' . now()->format('Ymd') . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
+                elseif ($patient_type === 'referred') {
+                    $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
+                    $hospitalPrice = null;
+                    if ($hospital_id) {
+                        $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)
+                            ->where('hospital_id', $hospital_id)
+                            ->first();
+                    }
+                    $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
                 }
 
-                \App\Models\Specimen::create([
-                    'sample_id' => $sampleId,
-                    'test_order_id' => $order->id,
-                    'sample_type' => $validated['sample_type'],
-                    'collection_at' => now(),
-                    'collected_by' => auth()->id(),
-                    'status' => 'collected',
+                $totalPrice += $price;
+            }
+
+            $totalDiscount = $discountType === 'percentage'
+                ? ($totalPrice * $discountInput) / 100
+                : $discountInput;
+
+            $totalPayable = max(0, $totalPrice - $totalDiscount);
+            $walletUsed = min((float) ($patient->wallet_balance ?? 0), $totalPayable);
+            $remainingToPay = max(0, $totalPayable - $walletUsed);
+            $cashPaid = (float) $validated['amount_paid'];
+            $excess = 0;
+
+            if ($cashPaid > $remainingToPay) {
+                $excess = $cashPaid - $remainingToPay;
+                $paymentAmount = $remainingToPay;
+            } else {
+                $paymentAmount = $cashPaid;
+            }
+
+            // ONE order number for the entire batch
+            $yearShort = date('y');
+            $orderPrefix = $lab->order_prefix ? trim($lab->order_prefix) . '-' : '';
+            $likePattern = $orderPrefix . '%/' . $yearShort;
+
+            $lastOrder = TestOrder::where('order_number', 'LIKE', $likePattern)
+                ->where('lab_id', $lab->id)
+                ->orderByRaw('CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(order_number, "/", 1), "-", -1) AS UNSIGNED) DESC')
+                ->first();
+
+            $sequence = 1;
+            if ($lastOrder) {
+                $parts = explode('/', $lastOrder->order_number);
+                $prefixAndSeq = $parts[0];
+                if ($lab->order_prefix) {
+                    $seqStr = str_replace(trim($lab->order_prefix) . '-', '', $prefixAndSeq);
+                } else {
+                    $seqStr = $prefixAndSeq;
+                }
+                $sequence = intval($seqStr) + 1;
+            }
+
+            $batchOrderNumber = $orderPrefix . str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
+
+            // Ensure uniqueness within the lab
+            while (TestOrder::where('order_number', $batchOrderNumber)->where('lab_id', $lab->id)->exists()) {
+                $sequence++;
+                $batchOrderNumber = $orderPrefix . str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
+            }
+
+            if ($excess > 0) {
+                $patient->increment('wallet_balance', $excess);
+                \App\Models\PatientWalletTransaction::create([
+                    'patient_id' => $patient->id,
+                    'amount' => $excess,
+                    'type' => 'deposit',
+                    'order_number' => $batchOrderNumber,
+                    'notes' => 'Excess payment from order ' . $batchOrderNumber,
+                    'processed_by' => auth()->id(),
                     'lab_id' => auth()->user()->lab_id,
                 ]);
-
-                $order->update(['status' => 'collected']);
             }
 
-
-            // Record Payment if allocated amount > 0
-            if ($paymentForOrder > 0) {
-                \App\Models\Payment::create([
-                    'payment_id' => 'PAY-' . strtoupper(Str::random(8)),
-                    'test_order_id' => $order->id,
-                    'amount_paid' => $paymentForOrder,
-                    'payment_method' => $validated['payment_method'],
-                    'payment_date' => now(),
+            if ($walletUsed > 0) {
+                $patient->decrement('wallet_balance', $walletUsed);
+                \App\Models\PatientWalletTransaction::create([
+                    'patient_id' => $patient->id,
+                    'amount' => -$walletUsed,
+                    'type' => 'payment',
+                    'order_number' => $batchOrderNumber,
+                    'notes' => 'Wallet payment deduction for order ' . $batchOrderNumber,
                     'processed_by' => auth()->id(),
-                    'notes' => 'Initial payment for order ' . $batchOrderNumber,
+                    'lab_id' => auth()->user()->lab_id,
                 ]);
             }
-            $createdOrders++;
-        }
 
-        return redirect()->route('test-orders.index')
-            ->with('success', "{$createdOrders} test(s) ordered under {$batchOrderNumber}.");
+            $remainingWallet = $walletUsed;
+            $remainingCash = $paymentAmount;
+            $createdOrders = 0;
+
+            foreach ($tests as $test) {
+                $patient_type = $validated['patient_type'] ?? $patient->patient_type;
+                $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
+
+                $price = $test->price_walk_in;
+
+                if ($patient_type === 'hmo' && $hmo_id) {
+                    $hmoPrice = \App\Models\TestHmoPrice::where('test_id', $test->id)
+                        ->where('hmo_id', $hmo_id)
+                        ->first();
+
+                    $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
+                }
+                elseif ($patient_type === 'referred') {
+                    $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
+                    $hospitalPrice = null;
+                    if ($hospital_id) {
+                        $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)
+                            ->where('hospital_id', $hospital_id)
+                            ->first();
+                    }
+                    $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
+                }
+
+                $orderDiscount = $totalPrice > 0 ? round(($price / $totalPrice) * $totalDiscount, 2) : 0;
+                $effectivePrice = max(0, $price - $orderDiscount);
+
+                $walletPaymentForOrder = min($remainingWallet, $effectivePrice);
+                $remainingWallet = max(0, $remainingWallet - $walletPaymentForOrder);
+
+                $cashPaymentForOrder = min($remainingCash, max(0, $effectivePrice - $walletPaymentForOrder));
+                $remainingCash = max(0, $remainingCash - $cashPaymentForOrder);
+
+                $paymentForOrder = $walletPaymentForOrder + $cashPaymentForOrder;
+
+                $paymentStatus = 'pending';
+                if ($paymentForOrder >= $effectivePrice - 0.001) {
+                    $paymentStatus = 'paid';
+                } elseif ($paymentForOrder > 0) {
+                    $paymentStatus = 'partial';
+                }
+
+                $subtestSelections = $validated['subtest_selections'] ?? [];
+                $selectionsForThisTest = $subtestSelections[$test->id] ?? null;
+
+                $order = TestOrder::create([
+                    'order_number' => $batchOrderNumber,
+                    'patient_id' => $patient->id,
+                    'patient_type' => $patient_type,
+                    'hmo_id' => $hmo_id,
+                    'test_id' => $test->id,
+                    'hospital_id' => $validated['hospital_id'] ?? null,
+                    'doctor_id' => $validated['doctor_id'] ?? null,
+                    'price' => $price,
+                    'discount' => $orderDiscount,
+                    'amount_paid' => $paymentForOrder,
+                    'payment_status' => $paymentStatus,
+                    'status' => 'pending',
+                    'ordered_by' => auth()->id(),
+                    'ordered_at' => now(),
+                    'notes' => $validated['notes'] ?? null,
+                    'lab_id' => auth()->user()->lab_id,
+                    'sample_type' => $validated['sample_type'] ?? null,
+                    'discount_type' => $discountType,
+                    'selected_subtests' => $selectionsForThisTest,
+                ]);
+
+                if (!empty($validated['sample_type'])) {
+                    $sample_created = false;
+                    $samplePrefix = $lab->sample_prefix ? trim($lab->sample_prefix) . '-' : 'SMP-';
+                    $samplePattern = $samplePrefix . now()->format('Ymd') . '-%';
+
+                    // Because of the lockForUpdate() on the Lab, we are guaranteed exclusive access here!
+                    $latestSpecimen = \App\Models\Specimen::withoutGlobalScopes()
+                        ->where('sample_id', 'like', $samplePattern)
+                        ->orderByDesc('sample_id')
+                        ->first();
+                    
+                    $count = 1;
+                    if ($latestSpecimen) {
+                        $parts = explode('-', $latestSpecimen->sample_id);
+                        $count = intval(end($parts)) + 1;
+                    }
+
+                    while (!$sample_created) {
+                        $sampleId = $samplePrefix . now()->format('Ymd') . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
+
+                        try {
+                            \App\Models\Specimen::create([
+                                'sample_id' => $sampleId,
+                                'test_order_id' => $order->id,
+                                'sample_type' => $validated['sample_type'],
+                                'collection_at' => now(),
+                                'collected_by' => auth()->id(),
+                                'status' => 'collected',
+                                'lab_id' => auth()->user()->lab_id,
+                            ]);
+                            $sample_created = true;
+                        } catch (\Illuminate\Database\QueryException $e) {
+                            if ($e->errorInfo[1] == 1062) {
+                                // Increment count rather than infinite loop
+                                $count++;
+                                continue;
+                            }
+                            throw $e;
+                        }
+                    }
+
+                    $order->update(['status' => 'collected']);
+                }
+
+                if ($walletPaymentForOrder > 0) {
+                    \App\Models\Payment::create([
+                        'payment_id' => $this->generateUniquePaymentId(),
+                        'test_order_id' => $order->id,
+                        'amount_paid' => $walletPaymentForOrder,
+                        'payment_method' => 'Wallet',
+                        'payment_date' => now(),
+                        'processed_by' => auth()->id(),
+                        'notes' => 'Wallet payment deduction for ' . $batchOrderNumber,
+                    ]);
+                }
+
+                if ($cashPaymentForOrder > 0) {
+                    \App\Models\Payment::create([
+                        'payment_id' => $this->generateUniquePaymentId(),
+                        'test_order_id' => $order->id,
+                        'amount_paid' => $cashPaymentForOrder,
+                        'payment_method' => $validated['payment_method'],
+                        'payment_date' => now(),
+                        'processed_by' => auth()->id(),
+                        'notes' => 'Initial payment for order ' . $batchOrderNumber,
+                    ]);
+                }
+                $createdOrders++;
+            }
+
+            return redirect()->route('test-orders.index')
+                ->with('success', "{$createdOrders} test(s) ordered under {$batchOrderNumber}.");
+        });
     }
 
     public function updateStatus(Request $request, TestOrder $testOrder)
@@ -528,7 +729,7 @@ class TestOrderController extends Controller
             'patients' => Patient::where('is_active', true)->get(['id', 'first_name', 'last_name', 'patient_id', 'patient_type', 'hmo_id', 'hospital_id', 'doctor_id', 'sex', 'phone']),
             'hospitals' => \App\Models\Hospital::where('is_active', true)->get(['id', 'name']),
             'doctors' => \App\Models\Doctor::where('is_active', true)->get(['id', 'name', 'hospital_id']),
-            'tests' => Test::where('is_active', true)->with('hmoPrices')->get(['id', 'test_name', 'test_code', 'price_walk_in', 'price_hmo', 'price_doctor_referred', 'has_subtests', 'subtest_definitions']),
+            'tests' => Test::where('is_active', true)->with(['hmoPrices', 'hospitalPrices'])->get(['id', 'test_name', 'test_code', 'price_walk_in', 'price_hmo', 'price_doctor_referred', 'has_subtests', 'subtest_definitions']),
             'hmos' => \App\Models\Hmo::where('is_active', true)->get(['id', 'name', 'type']),
         ]);
     }
@@ -538,6 +739,7 @@ class TestOrderController extends Controller
         $this->authorize('orders.edit');
 
         $validated = $request->validate([
+            'patient_id' => 'required|exists:patients,id',
             'test_ids' => 'required|array',
             'test_ids.*' => 'exists:tests,id',
             'discount' => 'required|numeric|min:0',
@@ -554,7 +756,14 @@ class TestOrderController extends Controller
 
         DB::transaction(function () use ($orderNumber, $validated) {
             $existingOrders = TestOrder::where('order_number', $orderNumber)->get();
-            $patient_id = $existingOrders->first()->patient_id;
+            $old_patient_id = $existingOrders->first()->patient_id;
+            $new_patient_id = $validated['patient_id'];
+
+            if ($old_patient_id != $new_patient_id) {
+                if (!auth()->user()->hasPermission('orders.edit_patient') && !auth()->user()->isAdmin()) {
+                    abort(403, 'You do not have permission to change the patient of an existing order.');
+                }
+            }
             
             // Delete existing orders and related records that are NOT being updated easily
             // Actually, we can update or delete/re-create. Delete/re-create is easier for batch management.
@@ -580,6 +789,7 @@ class TestOrderController extends Controller
             
             // Update common fields for all remaining orders in this batch
             TestOrder::where('order_number', $orderNumber)->update([
+                'patient_id' => $new_patient_id,
                 'patient_type' => $validated['patient_type'] ?? null,
                 'hmo_id' => $validated['hmo_id'] ?? null,
                 'hospital_id' => $validated['hospital_id'],
@@ -595,7 +805,7 @@ class TestOrderController extends Controller
             // Better approach:
             // 1. Get all tests info
             $allTests = Test::whereIn('id', $validated['test_ids'])->get();
-            $patient = Patient::findOrFail($patient_id);
+            $patient = Patient::findOrFail($new_patient_id);
             $totalPrice = 0;
             $prices = [];
 
@@ -613,8 +823,57 @@ class TestOrderController extends Controller
                 $totalPrice += $price;
             }
 
-            $totalDiscount = $validated['discount_type'] === 'percentage' ? ($totalPrice * $validated['discount']) / 100 : $validated['discount'];
-            $remainingPayment = $validated['amount_paid'];
+            $firstPayment = \App\Models\Payment::whereIn('test_order_id', $existingOrders->pluck('id'))->first();
+            $paymentMethod = $firstPayment ? $firstPayment->payment_method : 'Cash';
+            \App\Models\Payment::whereIn('test_order_id', $existingOrders->pluck('id'))->delete();
+
+            $discountInput = $validated['discount'] ?? 0;
+            $discountType = $validated['discount_type'] ?? 'amount';
+            $totalDiscount = $discountType === 'percentage'
+                ? ($totalPrice * $discountInput) / 100
+                : $discountInput;
+
+            $totalPayable = max(0, $totalPrice - $totalDiscount);
+            $walletUsed = min((float) ($patient->wallet_balance ?? 0), $totalPayable);
+            $remainingToPay = max(0, $totalPayable - $walletUsed);
+            $cashPaid = (float) $validated['amount_paid'];
+            $excess = 0;
+
+            if ($cashPaid > $remainingToPay) {
+                $excess = $cashPaid - $remainingToPay;
+                $paymentAmount = $remainingToPay;
+            } else {
+                $paymentAmount = $cashPaid;
+            }
+
+            if ($excess > 0) {
+                $patient->increment('wallet_balance', $excess);
+                \App\Models\PatientWalletTransaction::create([
+                    'patient_id' => $patient->id,
+                    'amount' => $excess,
+                    'type' => 'deposit',
+                    'order_number' => $orderNumber,
+                    'notes' => 'Excess payment from order update ' . $orderNumber,
+                    'processed_by' => auth()->id(),
+                    'lab_id' => auth()->user()->lab_id,
+                ]);
+            }
+
+            if ($walletUsed > 0) {
+                $patient->decrement('wallet_balance', $walletUsed);
+                \App\Models\PatientWalletTransaction::create([
+                    'patient_id' => $patient->id,
+                    'amount' => -$walletUsed,
+                    'type' => 'payment',
+                    'order_number' => $orderNumber,
+                    'notes' => 'Wallet payment deduction for order update ' . $orderNumber,
+                    'processed_by' => auth()->id(),
+                    'lab_id' => auth()->user()->lab_id,
+                ]);
+            }
+
+            $remainingWallet = $walletUsed;
+            $remainingCash = $paymentAmount;
 
             // Loop through each test and update or create
             foreach ($validated['test_ids'] as $testId) {
@@ -622,22 +881,25 @@ class TestOrderController extends Controller
                 $orderDiscount = $totalPrice > 0 ? round(($orderPrice / $totalPrice) * $totalDiscount, 2) : 0;
                 $effectivePrice = max(0, $orderPrice - $orderDiscount);
 
-                if ($remainingPayment >= $effectivePrice) {
-                    $paymentForOrder = $effectivePrice;
+                $walletPaymentForOrder = min($remainingWallet, $effectivePrice);
+                $remainingWallet = max(0, $remainingWallet - $walletPaymentForOrder);
+
+                $cashPaymentForOrder = min($remainingCash, max(0, $effectivePrice - $walletPaymentForOrder));
+                $remainingCash = max(0, $remainingCash - $cashPaymentForOrder);
+
+                $paymentForOrder = $walletPaymentForOrder + $cashPaymentForOrder;
+
+                $paymentStatus = 'pending';
+                if ($paymentForOrder >= $effectivePrice - 0.001) {
                     $paymentStatus = 'paid';
-                } elseif ($remainingPayment > 0) {
-                    $paymentForOrder = $remainingPayment;
+                } elseif ($paymentForOrder > 0) {
                     $paymentStatus = 'partial';
-                } else {
-                    $paymentForOrder = 0;
-                    $paymentStatus = 'pending';
                 }
-                $remainingPayment = max(0, $remainingPayment - $paymentForOrder);
 
                 $existingOrder = TestOrder::where([
                     'order_number' => $orderNumber,
                     'test_id' => $testId,
-                    'patient_id' => $patient_id
+                    'patient_id' => $new_patient_id
                 ])->first();
 
                 $orderData = [
@@ -658,15 +920,41 @@ class TestOrderController extends Controller
 
                 if ($existingOrder) {
                     $existingOrder->update($orderData);
+                    $targetOrderId = $existingOrder->id;
                 } else {
-                    TestOrder::create(array_merge([
+                    $newOrder = TestOrder::create(array_merge([
                         'order_number' => $orderNumber,
                         'test_id' => $testId,
-                        'patient_id' => $patient_id,
+                        'patient_id' => $new_patient_id,
                         'ordered_by' => auth()->id(),
                         'ordered_at' => now(),
                         'status' => 'pending'
                     ], $orderData));
+                    $targetOrderId = $newOrder->id;
+                }
+
+                if ($walletPaymentForOrder > 0) {
+                    \App\Models\Payment::create([
+                        'payment_id' => $this->generateUniquePaymentId(),
+                        'test_order_id' => $targetOrderId,
+                        'amount_paid' => $walletPaymentForOrder,
+                        'payment_method' => 'Wallet',
+                        'payment_date' => now(),
+                        'processed_by' => auth()->id(),
+                        'notes' => 'Wallet payment deduction for ' . $orderNumber,
+                    ]);
+                }
+
+                if ($cashPaymentForOrder > 0) {
+                    \App\Models\Payment::create([
+                        'payment_id' => $this->generateUniquePaymentId(),
+                        'test_order_id' => $targetOrderId,
+                        'amount_paid' => $cashPaymentForOrder,
+                        'payment_method' => $paymentMethod,
+                        'payment_date' => now(),
+                        'processed_by' => auth()->id(),
+                        'notes' => 'Payment updated during order edit for ' . $orderNumber,
+                    ]);
                 }
             }
         });

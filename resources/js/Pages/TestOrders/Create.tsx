@@ -111,12 +111,23 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
         subtest_selections: {} as Record<number, string[]>,
     });
 
+    
+    const calculateDob = (years: number | string, months: number | string, weeks: number | string, days: number | string) => {
+        const d = new Date();
+        d.setFullYear(d.getFullYear() - Number(years || 0));
+        d.setMonth(d.getMonth() - Number(months || 0));
+        d.setDate(d.getDate() - (Number(weeks || 0) * 7) - Number(days || 0));
+        return d.toISOString().split('T')[0];
+    };
+
     const [newPatient, setNewPatient] = useState({
+        date_of_birth: '',
         title: '',
         first_name: '',
         last_name: '',
         sex: '',
         phone: '',
+        guardian_phone: '',
         age: '' as string | number,
         age_months: '' as string | number,
         age_weeks: '' as string | number,
@@ -143,6 +154,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
     const [hospitalInput, setHospitalInput] = useState('');
     const [doctorInput, setDoctorInput] = useState('');
     const [testInput, setTestInput] = useState('');
+    const [showTestDropdown, setShowTestDropdown] = useState(false);
 
     useEffect(() => {
         if (data.patient_id) {
@@ -313,6 +325,33 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
         });
     };
 
+    
+    const handleNewPatientAgeChange = (field: 'age' | 'age_months' | 'age_weeks' | 'age_days', value: string) => {
+        setNewPatient(prev => {
+            const updated = { ...prev, [field]: value };
+            updated.date_of_birth = calculateDob(
+                updated.age || 0,
+                updated.age_months || 0,
+                updated.age_weeks || 0,
+                updated.age_days || 0
+            );
+            
+            const yrs = updated.age ? parseInt(updated.age.toString()) : 0;
+            const mths = updated.age_months ? parseInt(updated.age_months.toString()) : 0;
+            const wks = updated.age_weeks ? parseInt(updated.age_weeks.toString()) : 0;
+            const days = updated.age_days ? parseInt(updated.age_days.toString()) : 0;
+
+            if (updated.age !== '' && updated.age !== null && updated.age !== undefined) {
+                updated.age_group = yrs < 18 ? 'Child' : 'Adult';
+            } else if (mths > 0 || wks > 0 || days > 0) {
+                updated.age_group = 'Child';
+            } else {
+                updated.age_group = '';
+            }
+            return updated;
+        });
+    };
+
     const handleCreatePatient = async (e: React.FormEvent) => {
         e.preventDefault();
         setCreatingPatient(true);
@@ -342,9 +381,11 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                     last_name: '',
                     sex: '',
                     phone: '',
+                    guardian_phone: '',
                     age: '',
                     age_months: '',
                     age_weeks: '',
+                    date_of_birth: '',
                     age_days: '',
                     age_group: '',
                     patient_type: 'walk-in',
@@ -568,24 +609,43 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                         <div className="relative flex-1">
                                             <FlaskConical className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                                             <input
-                                                list="test_list"
+                                                type="text"
                                                 id="test_id"
                                                 className="pl-10 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
                                                 value={testInput}
                                                 onChange={(e) => {
                                                     const val = e.target.value;
                                                     setTestInput(val);
-                                                    const match = tests.find(t => `${t.test_name} (${t.test_code})` === val);
-                                                    if (match) setSelectedTestId(match.id.toString());
-                                                    else setSelectedTestId('');
+                                                    setSelectedTestId('');
+                                                    setShowTestDropdown(true);
                                                 }}
+                                                onFocus={() => setShowTestDropdown(true)}
+                                                onBlur={() => setTimeout(() => setShowTestDropdown(false), 200)}
                                                 placeholder="Type to search tests..."
+                                                autoComplete="off"
                                             />
-                                            <datalist id="test_list">
-                                                {tests.map(test => (
-                                                    <option key={test.id} value={`${test.test_name} (${test.test_code})`} />
-                                                ))}
-                                            </datalist>
+                                            {showTestDropdown && (
+                                                <ul className="absolute z-10 mt-1 w-full bg-white dark:bg-gray-800 shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none sm:text-sm">
+                                                    {tests.filter(t => `${t.test_name} (${t.test_code})`.toLowerCase().includes(testInput.toLowerCase())).map(test => (
+                                                        <li
+                                                            key={test.id}
+                                                            className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-indigo-600 hover:text-white text-gray-900 dark:text-gray-200"
+                                                            onClick={() => {
+                                                                setTestInput(`${test.test_name} (${test.test_code})`);
+                                                                setSelectedTestId(test.id.toString());
+                                                                setShowTestDropdown(false);
+                                                            }}
+                                                        >
+                                                            {test.test_name} <span className="text-gray-500 text-xs ml-1">({test.test_code})</span>
+                                                        </li>
+                                                    ))}
+                                                    {tests.filter(t => `${t.test_name} (${t.test_code})`.toLowerCase().includes(testInput.toLowerCase())).length === 0 && (
+                                                        <li className="select-none relative py-2 pl-3 pr-9 text-gray-500 dark:text-gray-400">
+                                                            No tests found
+                                                        </li>
+                                                    )}
+                                                </ul>
+                                            )}
                                         </div>
                                         <PrimaryButton type="button" onClick={addTest} disabled={!selectedTestId}>
                                             Add
@@ -716,7 +776,6 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                                 onChange={(e) => setData('amount_paid', e.target.value)}
                                                 onFocus={(e) => e.target.select()}
                                                 min="0"
-                                                max={totalPayable.toString()}
                                                 step="any"
                                                 required
                                             />
@@ -853,6 +912,19 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                 onChange={(e) => setNewPatient({ ...newPatient, phone: e.target.value })}
                             />
                         </div>
+                        {newPatient.age_group === 'Child' && (
+                            <div className="animate-in fade-in slide-in-from-top-2">
+                                <InputLabel htmlFor="guardian_phone" value="Guardian Phone Number *" />
+                                <TextInput
+                                    id="guardian_phone"
+                                    type="tel"
+                                    className="mt-1 block w-full"
+                                    value={newPatient.guardian_phone || ''}
+                                    onChange={(e) => setNewPatient({ ...newPatient, guardian_phone: e.target.value })}
+                                    required={newPatient.age_group === 'Child'}
+                                />
+                            </div>
+                        )}
                         <div className="grid grid-cols-4 gap-4">
                             <div>
                                 <InputLabel htmlFor="age" value="Yrs" />
@@ -861,7 +933,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                     type="number"
                                     className="mt-1 block w-full"
                                     value={newPatient.age}
-                                    onChange={(e) => setNewPatient({ ...newPatient, age: e.target.value })}
+                                    onChange={(e) => handleNewPatientAgeChange('age', e.target.value)}
                                 />
                             </div>
                             <div>
@@ -871,7 +943,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                     type="number"
                                     className="mt-1 block w-full"
                                     value={newPatient.age_months}
-                                    onChange={(e) => setNewPatient({ ...newPatient, age_months: e.target.value })}
+                                    onChange={(e) => handleNewPatientAgeChange('age_months', e.target.value)}
                                 />
                             </div>
                             <div>
@@ -881,7 +953,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                     type="number"
                                     className="mt-1 block w-full"
                                     value={newPatient.age_weeks}
-                                    onChange={(e) => setNewPatient({ ...newPatient, age_weeks: e.target.value })}
+                                    onChange={(e) => handleNewPatientAgeChange('age_weeks', e.target.value)}
                                 />
                             </div>
                             <div>
@@ -891,7 +963,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                     type="number"
                                     className="mt-1 block w-full"
                                     value={newPatient.age_days}
-                                    onChange={(e) => setNewPatient({ ...newPatient, age_days: e.target.value })}
+                                    onChange={(e) => handleNewPatientAgeChange('age_days', e.target.value)}
                                 />
                             </div>
                         </div>

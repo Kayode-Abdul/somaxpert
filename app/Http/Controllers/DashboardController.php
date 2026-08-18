@@ -81,7 +81,7 @@ class DashboardController extends Controller
         }
 
         $stats = [
-            'total_patients' => Patient::whereBetween('created_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])->count(),
+            'total_patients' => TestOrder::whereBetween('ordered_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])->distinct('patient_id')->count('patient_id'),
             'total_tests' => Test::count(),
             'total_revenue' => $canViewStats ? TestOrder::sum('price') : 0,
             'current_day_revenue' => $totalRevenueInRange,
@@ -108,5 +108,23 @@ class DashboardController extends Controller
             'hmos' => \App\Models\Hmo::where('is_active', true)->get(['id', 'name']),
             'hospitals' => \App\Models\Hospital::where('is_active', true)->get(['id', 'name']),
         ]);
+    }
+
+    public function getTestPatientCount(Request $request)
+    {
+        $this->authorize('dashboard.view');
+
+        $request->validate([
+            'test_id' => 'required|exists:tests,id',
+            'start_date' => 'required|date',
+            'end_date' => 'required|date|after_or_equal:start_date',
+        ]);
+
+        $count = \App\Models\TestOrder::where('test_id', $request->test_id)
+            ->whereBetween('ordered_at', [$request->start_date . ' 00:00:00', $request->end_date . ' 23:59:59'])
+            ->distinct('patient_id')
+            ->count('patient_id');
+
+        return response()->json(['count' => $count]);
     }
 }

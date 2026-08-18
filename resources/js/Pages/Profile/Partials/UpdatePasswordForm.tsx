@@ -6,6 +6,7 @@ import { Transition } from '@headlessui/react';
 import { useForm } from '@inertiajs/react';
 import { FormEventHandler, useRef, useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import OtpVerificationModal from '@/Components/OtpVerificationModal';
 
 export default function UpdatePasswordForm({
     className = '',
@@ -30,10 +31,24 @@ export default function UpdatePasswordForm({
     });
 
     const [showPassword, setShowPassword] = useState(false);
+    const [showOtpModal, setShowOtpModal] = useState(false);
 
-    const updatePassword: FormEventHandler = (e) => {
+    const initiateUpdate: FormEventHandler = (e) => {
         e.preventDefault();
+        
+        // Basic frontend validation before showing OTP modal
+        if (!data.current_password || !data.password || data.password !== data.password_confirmation) {
+             put(route('password.update'), {
+                 preserveScroll: true,
+             });
+             return;
+        }
 
+        setShowOtpModal(true);
+    };
+
+    const confirmUpdatePassword = () => {
+        setShowOtpModal(false);
         put(route('password.update'), {
             preserveScroll: true,
             onSuccess: () => reset(),
@@ -64,7 +79,14 @@ export default function UpdatePasswordForm({
                 </p>
             </header>
 
-            <form onSubmit={updatePassword} className="mt-6 space-y-6">
+            <form onSubmit={initiateUpdate} className="mt-6 space-y-6">
+                <OtpVerificationModal
+                    show={showOtpModal}
+                    onClose={() => setShowOtpModal(false)}
+                    onVerified={confirmUpdatePassword}
+                    actionType="update_password"
+                />
+
                 <div>
                     <InputLabel
                         htmlFor="current_password"

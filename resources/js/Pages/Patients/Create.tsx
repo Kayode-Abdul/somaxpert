@@ -59,6 +59,7 @@ export default function Create({ auth, classifications, hospitals, doctors, hmos
         marital_status: '',
         next_of_kin: '',
         next_of_kin_phone: '',
+        guardian_phone: '',
         height: '',
         weight: '',
         bmi: '',
@@ -96,6 +97,10 @@ export default function Create({ auth, classifications, hospitals, doctors, hmos
                     newData.age_weeks || 0,
                     newData.age_days || 0
                 );
+            }
+            if (field === 'age_years' && value) {
+                const years = Number(value);
+                newData.age_group = years < 18 ? 'Child' : 'Adult';
             }
             return newData;
         });
@@ -398,12 +403,23 @@ export default function Create({ auth, classifications, hospitals, doctors, hmos
                                             className="mt-1 block w-full"
                                             value={data.date_of_birth}
                                             onChange={(e) => {
-                                                setData((prev) => ({
-                                                    ...prev,
-                                                    date_of_birth: e.target.value,
-                                                    age_years: '',
-                                                    age_months: ''
-                                                }));
+                                                const newDob = e.target.value;
+                                                setData((prev) => {
+                                                    const newData = {
+                                                        ...prev,
+                                                        date_of_birth: newDob,
+                                                        age_years: '',
+                                                        age_months: ''
+                                                    };
+                                                    if (newDob) {
+                                                        const dobDate = new Date(newDob);
+                                                        const diff = new Date(Date.now() - dobDate.getTime());
+                                                        const years = Math.abs(diff.getUTCFullYear() - 1970);
+                                                        newData.age_group = years < 18 ? 'Child' : 'Adult';
+                                                        newData.age_years = years.toString();
+                                                    }
+                                                    return newData;
+                                                });
                                             }}
                                         />
                                         <InputError message={errors.date_of_birth} className="mt-2" />
@@ -519,6 +535,18 @@ export default function Create({ auth, classifications, hospitals, doctors, hmos
                                         onChange={(e) => setData('address', e.target.value)}
                                     />
                                     <InputError message={errors.address} className="mt-2" />
+                                </div>
+                                
+                                <div>
+                                    <InputLabel htmlFor="guardian_phone" value={data.age_group === 'Child' ? "Guardian Phone Number *" : "Guardian Phone Number"} />
+                                    <TextInput
+                                        id="guardian_phone"
+                                        className="mt-1 block w-full"
+                                        value={data.guardian_phone}
+                                        onChange={(e) => setData('guardian_phone', e.target.value)}
+                                        required={data.age_group === 'Child'}
+                                    />
+                                    <InputError message={errors.guardian_phone} className="mt-2" />
                                 </div>
                             </div>
 

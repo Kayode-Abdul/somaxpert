@@ -29,6 +29,7 @@ class TestResult extends Model
         'verified_at',
         'notes',
         'lab_id',
+        'culture_isolates',
     ];
 
     protected $casts = [
@@ -36,6 +37,7 @@ class TestResult extends Model
         'verified_at' => 'datetime',
         'subtest_results' => 'array',
         'sensitivities' => 'array',
+        'culture_isolates' => 'array',
     ];
 
     public function testOrder()

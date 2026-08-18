@@ -12,6 +12,17 @@ use Illuminate\Support\Str;
 
 class PaymentController extends Controller
 {
+    /**
+     * Generate a unique payment ID with collision retry.
+     */
+    private function generateUniquePaymentId(): string
+    {
+        do {
+            $id = 'PAY-' . strtoupper(Str::random(12));
+        } while (Payment::withTrashed()->where('payment_id', $id)->exists());
+
+        return $id;
+    }
     public function storeBatch(Request $request)
     {
         $this->authorize('billing.manage');
@@ -34,8 +45,9 @@ class PaymentController extends Controller
         }
 
         $remainingPayment = (float) $validated['amount_paid'];
+        $paymentId = $this->generateUniquePaymentId();
 
-        DB::transaction(function () use ($orders, $validated, &$remainingPayment) {
+        DB::transaction(function () use ($orders, $validated, &$remainingPayment, $paymentId) {
             foreach ($orders as $order) {
                 if ($remainingPayment <= 0)
                     break;
@@ -67,12 +79,27 @@ class PaymentController extends Controller
                     'payment_method' => $validated['payment_method'],
                     'payment_date' => $validated['payment_date'],
                     'notes' => $validated['notes'] ?? ('Batch payment for ' . $validated['order_number']),
-                    'payment_id' => 'PAY-' . strtoupper(Str::random(8)),
+                    'payment_id' => $paymentId,
                     'processed_by' => auth()->id(),
                     'lab_id' => auth()->user()->lab_id,
                 ]);
 
                 $remainingPayment -= $paymentForOrder;
+            }
+
+            if ($remainingPayment > 0) {
+                $patient = $orders->first()->patient;
+                $patient->increment('wallet_balance', $remainingPayment);
+
+                \App\Models\PatientWalletTransaction::create([
+                    'patient_id' => $patient->id,
+                    'amount' => $remainingPayment,
+                    'type' => 'deposit',
+                    'order_number' => $validated['order_number'],
+                    'notes' => 'Excess payment from batch payment ' . $validated['order_number'],
+                    'processed_by' => auth()->id(),
+                    'lab_id' => auth()->user()->lab_id,
+                ]);
             }
         });
 
@@ -83,31 +110,74 @@ class PaymentController extends Controller
     {
         $this->authorize('billing.manage');
 
-        $query = Payment::with(['testOrder.patient', 'testOrder.test', 'processedBy']);
+        $query = Payment::join('test_orders', 'payments.test_order_id', '=', 'test_orders.id')
+            ->select(
+                'payments.payment_id', 
+                'payments.payment_date', 
+                'payments.payment_method', 
+                'payments.processed_by', 
+                'test_orders.order_number'
+            )
+            ->selectRaw('MAX(payments.id) as id')
+            ->selectRaw('MAX(payments.created_at) as created_at')
+            ->selectRaw('SUM(payments.amount_paid) as amount_paid')
+            ->groupBy(
+                'payments.payment_id', 
+                'payments.payment_date', 
+                'payments.payment_method', 
+                'payments.processed_by', 
+                'test_orders.order_number'
+            )
+            ->with(['processedBy']);
 
         if ($request->filled('search')) {
             $search = $request->search;
-            $query->where('payment_id', 'like', "%{$search}%")
-                ->orWhereHas('testOrder.patient', function ($q) use ($search) {
-                    $q->where('first_name', 'like', "%{$search}%")
-                        ->orWhere('last_name', 'like', "%{$search}%");
-                });
+            $query->where(function($q) use ($search) {
+                $q->where('payments.payment_id', 'like', "%{$search}%")
+                  ->orWhere('test_orders.order_number', 'like', "%{$search}%")
+                  ->orWhereHas('testOrder.patient', function ($q2) use ($search) {
+                      $q2->where('first_name', 'like', "%{$search}%")
+                         ->orWhere('last_name', 'like', "%{$search}%");
+                  });
+            });
         }
 
-        $payments = $query->latest()->paginate(15)->withQueryString();
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            $query->whereBetween('payments.payment_date', [$request->start_date . ' 00:00:00', $request->end_date . ' 23:59:59']);
+        }
 
-        // Calculate Stats
+        $payments = $query->orderBy('created_at', 'desc')->paginate(15)->withQueryString();
+
+        $orderNumbers = $payments->pluck('order_number');
+        $batchTests = TestOrder::with(['patient', 'test'])->whereIn('order_number', $orderNumbers)->get()->groupBy('order_number');
+
+        $payments->getCollection()->transform(function ($payment) use ($batchTests) {
+            $batch = $batchTests->get($payment->order_number, collect([]));
+            $payment->tests = $batch->map(fn($o) => $o->test);
+            $payment->patient = $batch->first()?->patient;
+            return $payment;
+        });
+
+        // Calculate Stats - respect date filters
+        $statsQuery = Payment::where('lab_id', auth()->user()->lab_id);
+        $orderStatsQuery = TestOrder::where('lab_id', auth()->user()->lab_id);
+
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            $statsQuery->whereBetween('payment_date', [$request->start_date . ' 00:00:00', $request->end_date . ' 23:59:59']);
+            $orderStatsQuery->whereBetween('ordered_at', [$request->start_date . ' 00:00:00', $request->end_date . ' 23:59:59']);
+        }
+
         $stats = [
-            'total_collected' => Payment::sum('amount_paid'),
-            'total_pending' => TestOrder::sum('price') - TestOrder::sum('amount_paid'),
-            'completed_orders' => TestOrder::where('payment_status', 'paid')->count(),
-            'partial_orders' => TestOrder::where('payment_status', 'partial')->count(),
+            'total_collected' => (clone $statsQuery)->sum('amount_paid'),
+            'total_pending' => max(0, ((clone $orderStatsQuery)->sum(DB::raw('price - discount')) - (clone $orderStatsQuery)->sum('amount_paid'))),
+            'completed_orders' => (clone $orderStatsQuery)->where('payment_status', 'paid')->count(),
+            'partial_orders' => (clone $orderStatsQuery)->where('payment_status', 'partial')->count(),
         ];
 
         return Inertia::render('Payments/Index', [
             'payments' => $payments,
             'stats' => $stats,
-            'filters' => $request->only(['search']),
+            'filters' => $request->only(['search', 'start_date', 'end_date']),
         ]);
     }
 
@@ -119,19 +189,29 @@ class PaymentController extends Controller
 
         DB::transaction(function () use ($validated) {
             $order = TestOrder::findOrFail($validated['test_order_id']);
+            $patient = $order->patient;
+
+            $effectivePrice = (float) $order->price - (float) ($order->discount ?? 0);
+            $balance = max(0, $effectivePrice - (float) $order->amount_paid);
+
+            $paymentAmount = (float) $validated['amount_paid'];
+            $paymentForOrder = min($paymentAmount, $balance);
+            $excess = max(0, $paymentAmount - $balance);
 
             // Create Payment Record
             Payment::create([
                 ...$validated,
-                'payment_id' => 'PAY-' . strtoupper(Str::random(8)),
+                'amount_paid' => $paymentForOrder,
+                'payment_id' => $this->generateUniquePaymentId(),
                 'processed_by' => auth()->id(),
+                'lab_id' => auth()->user()->lab_id,
             ]);
 
             // Update Order
-            $newPaid = $order->amount_paid + $validated['amount_paid'];
+            $newPaid = (float) $order->amount_paid + $paymentForOrder;
             $status = 'partial';
 
-            if ($newPaid >= $order->price) {
+            if ($newPaid >= $effectivePrice - 0.001) {
                 $status = 'paid';
             }
 
@@ -139,6 +219,20 @@ class PaymentController extends Controller
                 'amount_paid' => $newPaid,
                 'payment_status' => $status,
             ]);
+
+            if ($excess > 0) {
+                $patient->increment('wallet_balance', $excess);
+
+                \App\Models\PatientWalletTransaction::create([
+                    'patient_id' => $patient->id,
+                    'amount' => $excess,
+                    'type' => 'deposit',
+                    'order_number' => $order->order_number,
+                    'notes' => 'Excess payment from single order payment ' . $order->order_number,
+                    'processed_by' => auth()->id(),
+                    'lab_id' => auth()->user()->lab_id,
+                ]);
+            }
         });
 
         return redirect()->back()->with('success', 'Payment recorded successfully.');
@@ -149,24 +243,29 @@ class PaymentController extends Controller
         $this->authorize('billing.manage');
 
         DB::transaction(function () use ($payment) {
-            $order = $payment->testOrder;
+            // Find all payments in the same batch/transaction group
+            $paymentsInBatch = Payment::where('payment_id', $payment->payment_id)->get();
 
-            // Revert Order Stats
-            $newPaid = $order->amount_paid - $payment->amount_paid;
-            $status = 'pending';
+            foreach ($paymentsInBatch as $p) {
+                $order = $p->testOrder;
+                if ($order) {
+                    // Revert Order Stats
+                    $newPaid = max(0, (float)$order->amount_paid - (float)$p->amount_paid);
+                    $status = 'pending';
 
-            if ($newPaid > 0) {
-                $status = 'partial';
+                    if ($newPaid > 0) {
+                        $status = 'partial';
+                    }
+
+                    $order->update([
+                        'amount_paid' => $newPaid,
+                        'payment_status' => $status,
+                    ]);
+                }
+                $p->delete();
             }
-
-            $order->update([
-                'amount_paid' => $newPaid,
-                'payment_status' => $status,
-            ]);
-
-            $payment->delete();
         });
 
-        return redirect()->back()->with('success', 'Payment deleted and order updated.');
+        return redirect()->back()->with('success', 'Payment batch deleted and orders updated.');
     }
 }

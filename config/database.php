@@ -16,7 +16,16 @@ return [
     |
     */
 
-    'default' => env('DB_CONNECTION', 'sqlite'),
+    'default' => (function () {
+        $isNative = false;
+        if (getenv('NATIVEPHP_RUNNING') === 'true' || env('NATIVEPHP_RUNNING') === 'true') {
+            $isNative = true;
+        }
+        if (isset($_SERVER['HTTP_USER_AGENT']) && (strpos($_SERVER['HTTP_USER_AGENT'], 'Electron') !== false || strpos($_SERVER['HTTP_USER_AGENT'], 'somaXpert') !== false)) {
+            $isNative = true;
+        }
+        return $isNative ? 'sqlite' : env('DB_CONNECTION', 'sqlite');
+    })(),
 
     /*
     |--------------------------------------------------------------------------
@@ -33,8 +42,60 @@ return [
 
         'sqlite' => [
             'driver' => 'sqlite',
-            'url' => env('DB_URL'),
-            'database' => env('DB_DATABASE', database_path('database.sqlite')),
+            'url' => env('DATABASE_URL'),
+            'database' => (function () {
+                $isNative = false;
+                if (getenv('NATIVEPHP_RUNNING') === 'true' || env('NATIVEPHP_RUNNING') === 'true') {
+                    $isNative = true;
+                }
+                if (isset($_SERVER['HTTP_USER_AGENT']) && (strpos($_SERVER['HTTP_USER_AGENT'], 'Electron') !== false || strpos($_SERVER['HTTP_USER_AGENT'], 'somaXpert') !== false)) {
+                    $isNative = true;
+                }
+                
+                if ($isNative) {
+                    // 1. Try explicit env vars first (set by main.cjs)
+                    $dbPath = getenv('NATIVEPHP_DATABASE_PATH') ?: (getenv('DB_DATABASE') ?: null);
+                    if ($dbPath && $dbPath !== '' && $dbPath[0] === '/') {
+                        // Ensure directory and file exist
+                        $dir = dirname($dbPath);
+                        if (!is_dir($dir)) { @mkdir($dir, 0755, true); }
+                        if (!file_exists($dbPath)) { @touch($dbPath); }
+                        return $dbPath;
+                    }
+                    
+                    // 2. Construct path from HOME with robust fallbacks
+                    $home = getenv('HOME');
+                    if (!$home || $home === '') {
+                        $home = $_SERVER['HOME'] ?? '';
+                    }
+                    if (!$home || $home === '') {
+                        // posix fallback
+                        if (function_exists('posix_getpwuid') && function_exists('posix_geteuid')) {
+                            $info = posix_getpwuid(posix_geteuid());
+                            $home = $info['dir'] ?? '';
+                        }
+                    }
+                    if (!$home || $home === '') {
+                        // Last resort: derive from DOCUMENT_ROOT or __DIR__
+                        $home = '/tmp';
+                    }
+                    
+                    if (PHP_OS_FAMILY === 'Darwin') {
+                        $dbPath = $home . '/Library/Application Support/somaxpert/database.sqlite';
+                    } elseif (PHP_OS_FAMILY === 'Windows') {
+                        $appdata = getenv('APPDATA') ?: ($home . '\\AppData\\Roaming');
+                        $dbPath = $appdata . '\\somaxpert\\database.sqlite';
+                    } else {
+                        $dbPath = $home . '/.config/somaxpert/database.sqlite';
+                    }
+                    
+                    $dir = dirname($dbPath);
+                    if (!is_dir($dir)) { @mkdir($dir, 0755, true); }
+                    if (!file_exists($dbPath)) { @touch($dbPath); }
+                    return $dbPath;
+                }
+                return env('DB_DATABASE', database_path('database.sqlite'));
+            })(),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
             'busy_timeout' => null,

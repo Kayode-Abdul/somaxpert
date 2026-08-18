@@ -31,6 +31,7 @@ class StoreTestResultRequest extends FormRequest
             'notes' => 'nullable|string',
             'subtest_results' => 'nullable|array',
             'sensitivities' => 'nullable|array',
+            'culture_isolates' => 'nullable|array',
         ];
     }
 }

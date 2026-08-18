@@ -1,7 +1,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
 import { PageProps } from '@/types';
-import { Mail, Phone, MapPin, Calendar, Heart, Activity, User, ArrowLeft, Edit, FlaskConical, Clock, Eye, CheckCircle, Package } from 'lucide-react';
+import { Mail, Phone, MapPin, Calendar, Heart, Activity, User, ArrowLeft, Edit, FlaskConical, Clock, Eye, CheckCircle, Package, CreditCard } from 'lucide-react';
 
 interface Patient {
     id: number;
@@ -12,6 +12,7 @@ interface Patient {
     last_name: string;
     other_names?: string;
     date_of_birth?: string;
+    age?: string;
     sex?: string;
     blood_group?: string;
     genotype?: string;
@@ -29,6 +30,8 @@ interface Patient {
     weight?: number;
     bmi?: number;
     is_active: boolean;
+    wallet_balance?: string | number;
+    wallet_transactions?: any[];
 }
 
 interface TestOrder {
@@ -140,6 +143,18 @@ export default function Show({ auth, patient, orders }: PageProps<{ patient: Pat
                                     </div>
                                 </div>
                             </div>
+
+                            <div className="bg-white dark:bg-gray-800 overflow-hidden shadow-sm sm:rounded-lg p-6 border border-emerald-100 dark:border-emerald-900/30">
+                                <h4 className="text-sm font-bold text-gray-500 uppercase mb-2 flex items-center">
+                                    <CreditCard className="h-4 w-4 mr-2 text-emerald-500" />
+                                    Wallet Balance
+                                </h4>
+                                <div className="mt-2 flex items-baseline justify-between">
+                                    <span className="text-2xl font-black text-emerald-600 dark:text-emerald-400">
+                                        {currency}{parseFloat(patient.wallet_balance?.toString() || '0').toLocaleString()}
+                                    </span>
+                                </div>
+                            </div>
                         </div>
 
                         {/* Detailed Information */}
@@ -159,8 +174,8 @@ export default function Show({ auth, patient, orders }: PageProps<{ patient: Pat
                                                 <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{patient.sex}</p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-500">Date of Birth</p>
-                                                <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{patient.date_of_birth || 'Not recorded'}</p>
+                                                <p className="text-xs text-gray-500">Date of Birth / Age</p>
+                                                <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{patient.date_of_birth || 'Not recorded'} ({patient.age || 'N/A'})</p>
                                             </div>
                                             <div>
                                                 <p className="text-xs text-gray-500">Genotype</p>
@@ -279,6 +294,63 @@ export default function Show({ auth, patient, orders }: PageProps<{ patient: Pat
                                                             >
                                                                 <Eye className="h-4 w-4" />
                                                             </Link>
+                                                        </td>
+                                                    </tr>
+                                                ))
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            {/* Wallet Transaction History Card */}
+                            <div className="bg-white dark:bg-gray-800 overflow-hidden shadow-sm sm:rounded-lg">
+                                <div className="p-6 border-b border-gray-200 dark:border-gray-700">
+                                    <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 flex items-center">
+                                        <CreditCard className="h-5 w-5 mr-2 text-emerald-500" />
+                                        Wallet Transaction History
+                                    </h3>
+                                </div>
+                                <div className="overflow-x-auto">
+                                    <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700">
+                                        <thead className="bg-gray-50 dark:bg-gray-900/50">
+                                            <tr>
+                                                <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Date</th>
+                                                <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Type</th>
+                                                <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Amount</th>
+                                                <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Notes & Ref</th>
+                                                <th className="px-6 py-3 text-left text-xs font-bold text-gray-500 uppercase tracking-wider">Processor</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                                            {!patient.wallet_transactions || patient.wallet_transactions.length === 0 ? (
+                                                <tr>
+                                                    <td colSpan={5} className="px-6 py-8 text-center text-sm text-gray-500 italic">
+                                                        No wallet transactions recorded.
+                                                    </td>
+                                                </tr>
+                                            ) : (
+                                                patient.wallet_transactions.map((tx: any) => (
+                                                    <tr key={tx.id} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
+                                                        <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-500">
+                                                            {new Date(tx.created_at).toLocaleString('en-GB')}
+                                                        </td>
+                                                        <td className="px-6 py-4 whitespace-nowrap">
+                                                            <span className={`px-2 py-0.5 inline-flex text-[10px] leading-5 font-black rounded-full uppercase ${
+                                                                tx.type === 'deposit' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400' :
+                                                                'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                                                            }`}>
+                                                                {tx.type}
+                                                            </span>
+                                                        </td>
+                                                        <td className={`px-6 py-4 whitespace-nowrap text-sm font-bold ${tx.amount > 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                                                            {tx.amount > 0 ? '+' : ''}{currency}{parseFloat(tx.amount).toLocaleString()}
+                                                        </td>
+                                                        <td className="px-6 py-4 text-xs text-gray-600 dark:text-gray-400">
+                                                            {tx.notes} {tx.order_number && <span className="font-mono text-indigo-600 dark:text-indigo-400">({tx.order_number})</span>}
+                                                        </td>
+                                                        <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-500">
+                                                            {tx.processed_by_user?.name || 'System'}
                                                         </td>
                                                     </tr>
                                                 ))

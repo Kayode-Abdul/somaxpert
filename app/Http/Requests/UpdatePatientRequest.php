@@ -52,6 +52,7 @@ class UpdatePatientRequest extends FormRequest
             'marital_status' => 'nullable|string|max:50',
             'next_of_kin' => 'nullable|string|max:255',
             'next_of_kin_phone' => 'nullable|string|max:20',
+            'guardian_phone' => 'nullable|string|max:20',
             'height' => 'nullable|numeric|min:0',
             'weight' => 'nullable|numeric|min:0',
             'bmi' => 'nullable|numeric|min:0',

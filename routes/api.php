@@ -27,5 +27,6 @@ Route::prefix('sync')->group(function () {
     Route::post('/push', [\App\Http\Controllers\Api\SyncController::class , 'push']);
     Route::get('/pull', [\App\Http\Controllers\Api\SyncController::class , 'pull']);
     Route::post('/login', [\App\Http\Controllers\Api\SyncController::class , 'login']);
+    Route::post('/activate', [\App\Http\Controllers\Api\SyncController::class , 'activate']);
 }
 );

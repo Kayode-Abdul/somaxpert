@@ -24,10 +24,12 @@ class Hospital extends Model
         'email',
         'phone',
         'is_active',
+        'receipt_blocked',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
+        'receipt_blocked' => 'boolean',
     ];
 
     public function doctors()

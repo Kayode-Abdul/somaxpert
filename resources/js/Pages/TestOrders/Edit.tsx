@@ -72,10 +72,12 @@ export default function Edit({
     notes,
     hospital,
     doctor,
-    sample_type
+    sample_type,
+    patients
 }: PageProps<{
     orderNumber: string;
     patient: Patient;
+    patients: Patient[];
     orders: Order[];
     hospitals: any[];
     doctors: any[];
@@ -89,6 +91,7 @@ export default function Edit({
     const currency = auth?.user?.lab?.currency || '₦';
 
     const { data, setData, put, processing, errors } = useForm({
+        patient_id: patient.id.toString(),
         test_ids: orders.map(o => o.test_id),
         hospital_id: hospital?.id?.toString() || '',
         doctor_id: doctor?.id?.toString() || '',
@@ -117,13 +120,21 @@ export default function Edit({
 
     const [totalPrice, setTotalPrice] = useState(0);
 
+    const canEditPatient = auth?.user?.is_super_admin || 
+        ['admin', 'lab_admin'].includes(auth?.user?.role?.toLowerCase() || '') || 
+        (auth?.user?.permissions && auth.user.permissions.includes('orders.edit_patient'));
+
+    const currentPatient = (canEditPatient && data.patient_id) 
+        ? (patients?.find(p => p.id.toString() === data.patient_id) || patient)
+        : patient;
+
     useEffect(() => {
         let total = 0;
         selectedTests.forEach(test => {
             let price = 0;
-            switch (patient.patient_type) {
+            switch (currentPatient.patient_type) {
                 case 'hmo':
-                    const specificHmoPrice = test.hmo_prices?.find(p => p.hmo_id.toString() === patient.hmo_id?.toString());
+                    const specificHmoPrice = test.hmo_prices?.find(p => p.hmo_id?.toString() === currentPatient.hmo_id?.toString());
                     price = specificHmoPrice ? parseFloat(specificHmoPrice.price) : (parseFloat(test.price_hmo) || parseFloat(test.price_walk_in));
                     break;
                 case 'referred':
@@ -137,7 +148,7 @@ export default function Edit({
         });
         setTotalPrice(total);
         setData('test_ids', selectedTests.map(t => t.id));
-    }, [selectedTests, data.hospital_id]);
+    }, [selectedTests, data.hospital_id, currentPatient]);
 
     const addTest = () => {
         if (!selectedTestId) return;
@@ -208,14 +219,45 @@ export default function Edit({
                             {/* Left Side: Selections */}
                             <div className="space-y-6">
                                 <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-lg flex items-center">
-                                    <User className="h-10 w-10 text-indigo-500 mr-4" />
-                                    <div>
-                                        <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">{patient.first_name} {patient.last_name}</p>
-                                        <p className="text-xs text-gray-500">{patient.patient_id} • {patient.patient_type.toUpperCase()}</p>
+                                    <User className="h-10 w-10 text-indigo-500 mr-4 shrink-0" />
+                                    <div className="flex-1 w-full relative">
+                                        {canEditPatient ? (
+                                            <div>
+                                                <InputLabel htmlFor="patient_id" value="Patient" className="sr-only" />
+                                                <input
+                                                    list="patient_list"
+                                                    id="patient_search"
+                                                    className="block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm font-bold text-indigo-600 dark:text-indigo-400"
+                                                    defaultValue={`${patient.patient_id} - ${patient.first_name} ${patient.last_name}`}
+                                                    onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        // Extract ID if it's in the format "PID-123 - Name"
+                                                        const patientIdStr = val.split(' - ')[0];
+                                                        const match = patients?.find(p => p.patient_id === patientIdStr || p.patient_id === val);
+                                                        if (match) {
+                                                            setData('patient_id', match.id.toString());
+                                                        }
+                                                    }}
+                                                    placeholder="Search patient to change..."
+                                                />
+                                                <datalist id="patient_list">
+                                                    {patients?.map(p => (
+                                                        <option key={p.id} value={`${p.patient_id} - ${p.first_name} ${p.last_name}`} />
+                                                    ))}
+                                                </datalist>
+                                                <p className="text-xs text-gray-500 mt-1">{currentPatient.patient_id} • {currentPatient.patient_type.toUpperCase()}</p>
+                                                <InputError message={errors.patient_id} className="mt-2" />
+                                            </div>
+                                        ) : (
+                                            <div>
+                                                <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">{patient.first_name} {patient.last_name}</p>
+                                                <p className="text-xs text-gray-500">{patient.patient_id} • {patient.patient_type.toUpperCase()}</p>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
 
-                                {patient.patient_type === 'referred' && (
+                                {currentPatient.patient_type === 'referred' && (
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div>
                                             <InputLabel htmlFor="hospital_id" value="Hospital" />
@@ -385,7 +427,6 @@ export default function Edit({
                                             value={data.amount_paid}
                                             onChange={(e) => setData('amount_paid', e.target.value)}
                                             onFocus={(e) => e.target.select()}
-                                            max={totalPayable.toString()}
                                         />
                                     </div>
 

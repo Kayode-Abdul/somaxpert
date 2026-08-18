@@ -83,7 +83,10 @@
     },
     "extra": {
         "laravel": {
-            "dont-discover": []
+            "dont-discover": [
+                "nativephp/electron",
+                "nativephp/laravel"
+            ]
         }
     },
     "config": {

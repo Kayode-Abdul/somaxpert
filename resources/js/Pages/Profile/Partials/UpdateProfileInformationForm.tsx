@@ -4,7 +4,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import { Transition } from '@headlessui/react';
 import { Link, useForm, usePage } from '@inertiajs/react';
-import { FormEventHandler } from 'react';
+import { FormEventHandler, useState } from 'react';
+import OtpVerificationModal from '@/Components/OtpVerificationModal';
 
 export default function UpdateProfileInformation({
     mustVerifyEmail,
@@ -25,9 +26,20 @@ export default function UpdateProfileInformation({
             department: user.department || '',
         });
 
-    const submit: FormEventHandler = (e) => {
+    const [showOtpModal, setShowOtpModal] = useState(false);
+
+    const initiateSubmit: FormEventHandler = (e) => {
         e.preventDefault();
 
+        if (data.email !== user.email) {
+            setShowOtpModal(true);
+        } else {
+            patch(route('profile.update'));
+        }
+    };
+
+    const confirmSubmit = () => {
+        setShowOtpModal(false);
         patch(route('profile.update'));
     };
 
@@ -43,7 +55,14 @@ export default function UpdateProfileInformation({
                 </p>
             </header>
 
-            <form onSubmit={submit} className="mt-6 space-y-6">
+            <form onSubmit={initiateSubmit} className="mt-6 space-y-6">
+                <OtpVerificationModal
+                    show={showOtpModal}
+                    onClose={() => setShowOtpModal(false)}
+                    onVerified={confirmSubmit}
+                    actionType="update_email"
+                />
+
                 <div className="flex gap-4">
                     <div className="flex-1">
                         <InputLabel htmlFor="first_name" value="First Name" />

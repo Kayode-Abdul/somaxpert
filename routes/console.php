@@ -12,3 +12,4 @@ Artisan::command('inspire', function () {
 use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('sync:run')->everyMinute()->withoutOverlapping(5);
+Schedule::command('subscriptions:check-expiring')->dailyAt('08:00');

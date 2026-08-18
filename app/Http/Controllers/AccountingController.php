@@ -19,6 +19,19 @@ use App\Traits\HandlesImages;
 class AccountingController extends Controller
 {
     use HandlesImages;
+
+    /**
+     * Generate a unique payment ID with collision retry.
+     */
+    private function generateUniquePaymentId(): string
+    {
+        do {
+            $id = 'PAY-' . strtoupper(Str::random(12));
+        } while (Payment::withTrashed()->where('payment_id', $id)->exists());
+
+        return $id;
+    }
+
     public function index(Request $request): Response
     {
         $this->authorize('accounting.view');
@@ -27,20 +40,30 @@ class AccountingController extends Controller
         $startDate = $request->get('start_date', now()->startOfMonth()->toDateString());
         $endDate = $request->get('end_date', now()->toDateString());
 
+        $paymentStatus = $request->get('payment_status', 'All');
+
         // 1. Unified Income Query
-        // We aggregate amount_paid from the payments table joined with test_orders to identify sources
-        $incomeData = DB::table('payments')
-            ->join('test_orders', 'payments.test_order_id', '=', 'test_orders.id')
+        // We aggregate amount_paid from the test_orders to identify sources
+        $query = DB::table('test_orders')
             ->leftJoin('hospitals', 'test_orders.hospital_id', '=', 'hospitals.id')
             ->leftJoin('doctors', 'test_orders.doctor_id', '=', 'doctors.id')
             ->join('patients', 'test_orders.patient_id', '=', 'patients.id')
             ->leftJoin('hmos', DB::raw('COALESCE(test_orders.hmo_id, patients.hmo_id)'), '=', 'hmos.id')
-            ->whereNull('payments.deleted_at')
             ->whereNull('test_orders.deleted_at')
-            ->where('payments.lab_id', $labId)
-            ->whereBetween('payments.payment_date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])
-            ->select([
-                DB::raw('SUM(payments.amount_paid) as total_amount'),
+            ->where('test_orders.lab_id', $labId)
+            ->whereBetween('test_orders.ordered_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
+
+        if ($paymentStatus === 'No Payment') {
+            $query->where('test_orders.amount_paid', '=', 0);
+        } elseif ($paymentStatus === 'Part Payment') {
+            $query->where('test_orders.amount_paid', '>', 0)
+                  ->whereRaw('test_orders.amount_paid < (test_orders.price - test_orders.discount)');
+        } elseif ($paymentStatus === 'Full Payment') {
+            $query->whereRaw('test_orders.amount_paid >= (test_orders.price - test_orders.discount)');
+        }
+
+        $incomeData = $query->select([
+                DB::raw('SUM(test_orders.amount_paid) as total_amount'),
                 DB::raw("CASE 
                     WHEN test_orders.patient_type = 'referred' AND test_orders.hospital_id IS NOT NULL THEN 'Hospital'
                     WHEN test_orders.patient_type = 'referred' AND test_orders.doctor_id IS NOT NULL THEN 'Doctor'
@@ -63,7 +86,7 @@ class AccountingController extends Controller
                 END as source_name")
             ])
             ->groupBy('source_type', 'source_name')
-            ->havingRaw('SUM(payments.amount_paid) > 0')
+            ->orderBy('source_name', 'asc')
             ->paginate(10)->withQueryString();
 
         // 2. Expenses Query
@@ -104,9 +127,31 @@ class AccountingController extends Controller
         $totalBilled = $billingStats->total_billed ?? 0;
         $outstanding = max(0, $totalBilled - ($billingStats->total_paid ?? 0));
 
+        $outstandingOrders = TestOrder::with(['patient', 'hospital', 'doctor'])
+            ->select('order_number', 'patient_id', 'hospital_id', 'doctor_id')
+            ->selectRaw('MAX(ordered_at) as ordered_at')
+            ->selectRaw('SUM(price) as total_price')
+            ->selectRaw('SUM(discount) as total_discount')
+            ->selectRaw('SUM(amount_paid) as total_paid')
+            ->where('lab_id', $labId)
+            ->whereBetween('ordered_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])
+            ->groupBy('order_number', 'patient_id', 'hospital_id', 'doctor_id')
+            ->havingRaw('SUM(price - discount) > SUM(amount_paid)')
+            ->orderBy('ordered_at', 'desc')
+            ->paginate(10, ['*'], 'outstanding_page')->withQueryString();
+
+        $orderNumbers = $outstandingOrders->pluck('order_number');
+        $batchTests = TestOrder::with('test')->whereIn('order_number', $orderNumbers)->get()->groupBy('order_number');
+        
+        $outstandingOrders->getCollection()->transform(function ($order) use ($batchTests) {
+            $order->tests = $batchTests->get($order->order_number, collect([]))->map(fn($o) => $o->test);
+            return $order;
+        });
+
         return Inertia::render('Accounting/Index', [
             'incomeSources' => $incomeData,
             'expenses' => $expenses,
+            'outstandingOrders' => $outstandingOrders,
             'totalIncome' => $totalIncome,
             'totalExpenses' => $totalExpenses,
             'totalBilled' => $totalBilled,
@@ -115,8 +160,10 @@ class AccountingController extends Controller
             'filters' => [
                 'start_date' => $startDate,
                 'end_date' => $endDate,
+                'payment_status' => $paymentStatus,
             ],
             'expenseCategories' => $allCategories,
+            'doctors' => Doctor::where('lab_id', $labId)->where('is_active', true)->get(['id', 'name']),
         ]);
     }
 
@@ -149,21 +196,25 @@ class AccountingController extends Controller
         $startDate = $request->get('start_date');
         $endDate = $request->get('end_date');
 
+        $paymentStatus = $request->get('payment_status', 'All');
+
         $query = TestOrder::where('test_orders.lab_id', $labId)
             ->join('patients', 'test_orders.patient_id', '=', 'patients.id')
             ->leftJoin('hospitals', 'test_orders.hospital_id', '=', 'hospitals.id')
             ->leftJoin('doctors', 'test_orders.doctor_id', '=', 'doctors.id')
             ->leftJoin('hmos', DB::raw('COALESCE(test_orders.hmo_id, patients.hmo_id)'), '=', 'hmos.id')
             ->select('test_orders.*')
-            ->with(['patient', 'test', 'hospital', 'doctor']);
+            ->with(['patient', 'test', 'hospital', 'doctor'])
+            ->whereBetween('test_orders.ordered_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
 
-        $query->whereExists(function ($q) use ($startDate, $endDate) {
-            $q->select(DB::raw(1))
-                ->from('payments')
-                ->whereNull('payments.deleted_at')
-                ->whereColumn('payments.test_order_id', 'test_orders.id')
-                ->whereBetween('payments.payment_date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
-        });
+        if ($paymentStatus === 'No Payment') {
+            $query->where('test_orders.amount_paid', '=', 0);
+        } elseif ($paymentStatus === 'Part Payment') {
+            $query->where('test_orders.amount_paid', '>', 0)
+                  ->whereRaw('test_orders.amount_paid < (test_orders.price - test_orders.discount)');
+        } elseif ($paymentStatus === 'Full Payment') {
+            $query->whereRaw('test_orders.amount_paid >= (test_orders.price - test_orders.discount)');
+        }
 
         if ($sourceType === 'Hospital') {
             $query->where('hospitals.name', $sourceName);
@@ -214,23 +265,25 @@ class AccountingController extends Controller
         $startDate = $request->get('start_date');
         $endDate = $request->get('end_date');
 
+        $paymentStatus = $request->get('payment_status', 'All');
+
         $query = TestOrder::where('test_orders.lab_id', $labId)
             ->join('patients', 'test_orders.patient_id', '=', 'patients.id')
             ->leftJoin('hospitals', 'test_orders.hospital_id', '=', 'hospitals.id')
             ->leftJoin('doctors', 'test_orders.doctor_id', '=', 'doctors.id')
             ->leftJoin('hmos', DB::raw('COALESCE(test_orders.hmo_id, patients.hmo_id)'), '=', 'hmos.id')
             ->select('test_orders.*')
-            ->with(['patient', 'test', 'hospital', 'doctor']);
+            ->with(['patient', 'test', 'hospital', 'doctor'])
+            ->whereBetween('test_orders.ordered_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
 
-        // Filter by the SAME logic as the main Income Source Breakdown
-        // This is based on orders that have payments in the current range
-        $query->whereExists(function ($q) use ($startDate, $endDate) {
-            $q->select(DB::raw(1))
-                ->from('payments')
-                ->whereNull('payments.deleted_at')
-                ->whereColumn('payments.test_order_id', 'test_orders.id')
-                ->whereBetween('payments.payment_date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
-        });
+        if ($paymentStatus === 'No Payment') {
+            $query->where('test_orders.amount_paid', '=', 0);
+        } elseif ($paymentStatus === 'Part Payment') {
+            $query->where('test_orders.amount_paid', '>', 0)
+                  ->whereRaw('test_orders.amount_paid < (test_orders.price - test_orders.discount)');
+        } elseif ($paymentStatus === 'Full Payment') {
+            $query->whereRaw('test_orders.amount_paid >= (test_orders.price - test_orders.discount)');
+        }
 
         if ($sourceType === 'Hospital') {
             $query->where(function($q) use ($sourceName) {
@@ -375,7 +428,7 @@ class AccountingController extends Controller
                     'payment_method' => $validated['payment_method'],
                     'payment_date' => now(),
                     'notes' => 'Bulk/Part payment for ' . $validated['source_name'],
-                    'payment_id' => 'PAY-' . strtoupper(Str::random(8)),
+                    'payment_id' => $this->generateUniquePaymentId(),
                     'processed_by' => auth()->id(),
                     'lab_id' => $labId,
                 ]);
@@ -388,6 +441,90 @@ class AccountingController extends Controller
             $message .= " Applied ₦" . number_format($fixedAmount, 2);
         }
         return back()->with('success', $message);
+    }
+
+    public function batchDiscountSource(Request $request)
+    {
+        $this->authorize('billing.manage');
+        
+        $validated = $request->validate([
+            'source_type' => 'required|string',
+            'source_name' => 'required|string',
+            'discount_percentage' => 'required|numeric|min:0.01|max:100',
+            'start_date' => 'nullable|date',
+            'end_date' => 'nullable|date',
+        ]);
+
+        $labId = auth()->user()->lab_id;
+        $sourceType = $validated['source_type'];
+        $sourceName = $validated['source_name'];
+
+        $query = TestOrder::where('test_orders.lab_id', $labId)
+            ->join('patients', 'test_orders.patient_id', '=', 'patients.id')
+            ->leftJoin('hospitals', 'test_orders.hospital_id', '=', 'hospitals.id')
+            ->leftJoin('doctors', 'test_orders.doctor_id', '=', 'doctors.id')
+            ->leftJoin('hmos', DB::raw('COALESCE(test_orders.hmo_id, patients.hmo_id)'), '=', 'hmos.id')
+            ->select('test_orders.*')
+            ->whereRaw('test_orders.price - test_orders.discount > test_orders.amount_paid');
+
+        if ($validated['start_date'] && $validated['end_date']) {
+            $query->whereBetween('test_orders.ordered_at', [$validated['start_date'] . ' 00:00:00', $validated['end_date'] . ' 23:59:59']);
+        }
+
+        if ($sourceType === 'Hospital') {
+            $query->where(function($q) use ($sourceName) {
+                $q->where('hospitals.name', $sourceName)
+                  ->where(function($q2) {
+                      $q2->where('test_orders.patient_type', 'referred')
+                         ->orWhereNull('test_orders.patient_type');
+                  });
+            });
+        } elseif ($sourceType === 'Doctor') {
+            $query->where(function($q) use ($sourceName) {
+                $q->where('doctors.name', $sourceName)
+                  ->where(function($q2) {
+                      $q2->where('test_orders.patient_type', 'referred')
+                         ->orWhereNull('test_orders.patient_type');
+                  });
+            });
+        } elseif ($sourceType === 'HMO') {
+            $query->where(function($q) use ($sourceName) {
+                $q->where('hmos.name', $sourceName)
+                  ->where(function($q2) {
+                      $q2->where('test_orders.patient_type', 'hmo')
+                         ->orWhereNull('test_orders.patient_type');
+                  });
+            });
+        } else {
+            // Walk-in
+            $query->where(function($q) {
+                $q->where('test_orders.patient_type', 'walk-in')
+                  ->orWhere(function($q2) {
+                      $q2->whereNull('test_orders.patient_type')
+                         ->whereNull('test_orders.hospital_id')
+                         ->whereNull('test_orders.doctor_id')
+                         ->whereNull('patients.hmo_id');
+                  });
+            });
+        }
+
+        $orders = $query->orderBy('test_orders.ordered_at', 'asc')->get();
+        $count = 0;
+        $percentage = $validated['discount_percentage'] / 100;
+
+        DB::transaction(function () use ($orders, $percentage, &$count) {
+            foreach ($orders as $order) {
+                $newDiscount = $order->price * $percentage;
+                
+                $order->update([
+                    'discount' => $newDiscount,
+                    'payment_status' => $order->amount_paid >= ($order->price - $newDiscount) ? 'paid' : ($order->amount_paid > 0 ? 'partial' : 'unpaid'),
+                ]);
+                $count++;
+            }
+        });
+
+        return back()->with('success', "Applied {$validated['discount_percentage']}% discount to {$count} unpaid/partially paid orders from {$sourceName}.");
     }
 
     public function destroyExpense(Expense $expense)

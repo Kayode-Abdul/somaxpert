@@ -10,6 +10,7 @@ import Checkbox from '@/Components/Checkbox';
 import { ArrowLeft, Save, User, Shield, Plus, Phone, Briefcase, DollarSign } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
 import axios from 'axios';
+import { PERMISSIONS } from '@/constants/permissions';
 
 interface Department {
     id: number;
@@ -29,23 +30,7 @@ export default function Edit({ auth, user, departments: initialDepartments, role
 
 
 
-    const PERMISSIONS = [
-        { id: 'dashboard.view', label: 'View Dashboard', category: 'General' },
-        { id: 'patients.view', label: 'View Patients', category: 'Patients' },
-        { id: 'patients.create', label: 'Create Patients', category: 'Patients' },
-        { id: 'patients.edit', label: 'Edit Patients', category: 'Patients' },
-        { id: 'orders.create', label: 'Create Orders', category: 'Tests' },
-        { id: 'orders.view', label: 'View Orders', category: 'Tests' },
-        { id: 'results.manage', label: 'Manage Results', category: 'Tests' },
-        { id: 'results.verify', label: 'Verify Results (with Signature)', category: 'Tests' },
-        { id: 'billing.manage', label: 'Manage Billing', category: 'Financial' },
-        { id: 'accounting.view', label: 'View Accounting Dashboard', category: 'Financial' },
-        { id: 'accounting.manage_income_source', label: 'Manage Income Source', category: 'Financial' },
-        { id: 'staff.manage', label: 'Manage Staff', category: 'Administrative' },
-        { id: 'lab.settings', label: 'Lab Settings', category: 'Administrative' },
-        { id: 'audit.view', label: 'View Audit Logs', category: 'Administrative' },
-        { id: 'referrals.manage', label: 'Manage Referrals', category: 'Administrative' },
-    ];
+    // PERMISSIONS imported from constants
 
     const { data, setData, post, processing, errors } = useForm({
         first_name: user.first_name || '',

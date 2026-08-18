@@ -34,6 +34,7 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user() ? $request->user()->load(['lab', 'labs']) : null,
             ],
+            'paystackPublicKey' => config('services.paystack.public_key') ?: env('PAYSTACK_PUBLIC_KEY'),
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),

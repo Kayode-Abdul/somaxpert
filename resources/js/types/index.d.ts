@@ -23,12 +23,15 @@ export interface User {
     hired_date?: string;
     bank_name?: string;
     account_number?: string;
+    permissions?: string[];
     is_active: boolean;
     is_super_admin: boolean;
     lab_id: number | null;
     lab?: {
         id: number;
         name: string;
+        address?: string | null;
+        phone?: string | null;
         currency: string | null;
         logo_url: string | null;
         subscription_status: 'pending' | 'active' | 'expired';

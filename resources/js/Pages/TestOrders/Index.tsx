@@ -68,7 +68,7 @@ interface PaginatedOrders {
 
 export default function Index({ auth, orders, filters }: PageProps<{
     orders: PaginatedOrders;
-    filters: { search?: string; status?: string };
+    filters: { search?: string; status?: string; patient_type?: string };
 }>) {
     const currency = auth?.user?.lab?.currency || '₦';
 
@@ -76,11 +76,19 @@ export default function Index({ auth, orders, filters }: PageProps<{
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
-        router.get(route('test-orders.index'), { search: searchTerm }, { preserveState: true });
+        router.get(route('test-orders.index'), { ...filters, search: searchTerm }, { preserveState: true });
     };
 
     const handleStatusFilter = (status: string) => {
-        router.get(route('test-orders.index'), { ...filters, status }, { preserveState: true });
+        const newFilters: typeof filters = { ...filters, status };
+        if (status === 'all') delete newFilters.status;
+        router.get(route('test-orders.index'), newFilters, { preserveState: true });
+    };
+
+    const handlePatientTypeFilter = (patientType: string) => {
+        const newFilters: typeof filters = { ...filters, patient_type: patientType };
+        if (patientType === 'all') delete newFilters.patient_type;
+        router.get(route('test-orders.index'), newFilters, { preserveState: true });
     };
 
     const deleteOrder = (orderNumber: string) => {
@@ -132,37 +140,65 @@ export default function Index({ auth, orders, filters }: PageProps<{
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                     {/* Header */}
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <form onSubmit={handleSearch} className="relative flex-1 max-w-md">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
-                            <TextInput
-                                type="search"
-                                placeholder="Search by order #, patient name..."
-                                className="pl-10 w-full"
-                                value={searchTerm}
-                                onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchTerm(e.currentTarget.value)}
-                            />
-                        </form>
+                    <div className="flex flex-col gap-6 mb-6">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <form onSubmit={handleSearch} className="relative flex-1 max-w-md w-full">
+                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                                <TextInput
+                                    type="search"
+                                    placeholder="Search by order #, patient name..."
+                                    className="pl-10 w-full"
+                                    value={searchTerm}
+                                    onChange={(e: ChangeEvent<HTMLInputElement>) => setSearchTerm(e.currentTarget.value)}
+                                />
+                            </form>
 
-                        <div className="flex items-center gap-3">
-                            <select
-                                className="border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md shadow-sm text-sm"
-                                value={filters.status || 'all'}
-                                onChange={(e: ChangeEvent<HTMLSelectElement>) => handleStatusFilter(e.currentTarget.value)}
-                            >
-                                <option value="all">All Status</option>
-                                <option value="pending">Pending</option>
-                                <option value="collected">Collected</option>
-                                <option value="processing">Processing</option>
-                                <option value="completed">Completed</option>
-                            </select>
+                            <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+                                <select
+                                    className="border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md shadow-sm text-sm"
+                                    value={filters.status || 'all'}
+                                    onChange={(e: ChangeEvent<HTMLSelectElement>) => handleStatusFilter(e.currentTarget.value)}
+                                >
+                                    <option value="all">All Status</option>
+                                    <option value="pending">Pending</option>
+                                    <option value="collected">Collected</option>
+                                    <option value="processing">Processing</option>
+                                    <option value="completed">Completed</option>
+                                </select>
 
-                            <Link href={route('test-orders.create')}>
-                                <PrimaryButton>
-                                    <Plus className="mr-2 h-4 w-4" />
-                                    New Order
-                                </PrimaryButton>
-                            </Link>
+                                <Link href={route('test-orders.create')}>
+                                    <PrimaryButton>
+                                        <Plus className="mr-2 h-4 w-4" />
+                                        New Order
+                                    </PrimaryButton>
+                                </Link>
+                            </div>
+                        </div>
+
+                        {/* Patient Type Filters as Buttons */}
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none border-b border-gray-200 dark:border-gray-700 -mx-4 px-4 sm:mx-0 sm:px-0">
+                            {[
+                                { value: 'all', label: 'All Patients' },
+                                { value: 'walk-in', label: 'Walk-in' },
+                                { value: 'referred', label: 'Doctor Referred' },
+                                { value: 'hmo', label: 'HMO' }
+                            ].map((type) => {
+                                const isActive = (filters.patient_type || 'all') === type.value;
+                                return (
+                                    <button
+                                        key={type.value}
+                                        type="button"
+                                        onClick={() => handlePatientTypeFilter(type.value)}
+                                        className={`px-4 py-2 text-xs font-bold whitespace-nowrap border-b-2 transition-all duration-200 ${
+                                            isActive
+                                                ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400 font-black'
+                                                : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300 hover:border-gray-300 dark:hover:border-gray-600'
+                                        }`}
+                                    >
+                                        {type.label}
+                                    </button>
+                                );
+                            })}
                         </div>
                     </div>
 

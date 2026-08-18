@@ -45,9 +45,14 @@ class StaffController extends Controller
             ->orderBy('name')
             ->get(['id', 'name']);
 
+        $roles = Role::where('lab_id', auth()->user()->lab_id)
+            ->orderBy('name')
+            ->get(['id', 'name', 'permissions']);
+
         return Inertia::render('Staff/Index', [
             'staff' => $staff,
             'departments' => $departments,
+            'roles' => $roles,
             'filters' => $request->only(['search', 'role']),
         ]);
     }
@@ -214,10 +219,11 @@ class StaffController extends Controller
     {
         $this->authorize('staff.manage');
 
-        $staff->update(['is_active' => false]);
+        \Illuminate\Support\Facades\Log::info("Destroying staff: " . $staff->id);
+        $staff->delete();
 
         return redirect()->route('staff.index')
-            ->with('success', 'Staff member deactivated successfully.');
+            ->with('success', 'Staff member deleted successfully.');
     }
 
     public function checkEmail(Request $request)

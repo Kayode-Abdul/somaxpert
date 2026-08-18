@@ -39,6 +39,7 @@ class Test extends Model
         'parent_id',
         'lab_id',
         'has_sensitivity',
+        'has_culture_isolate',
     ];
 
     protected $casts = [
@@ -50,6 +51,7 @@ class Test extends Model
         'is_group' => 'boolean',
         'has_subtests' => 'boolean',
         'has_sensitivity' => 'boolean',
+        'has_culture_isolate' => 'boolean',
         'subtest_definitions' => 'array',
     ];
 

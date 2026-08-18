@@ -5,8 +5,9 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
-import { Search, Edit, Trash2, Building2, MapPin, Mail, Phone, Plus, CreditCard } from 'lucide-react';
+import { Search, Edit, Trash2, Building2, MapPin, Mail, Phone, Plus, CreditCard, Shield, ShieldOff } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
+import Pagination from '@/Components/Pagination';
 
 interface Hospital {
     id: number;
@@ -14,9 +15,10 @@ interface Hospital {
     address: string | null;
     email: string | null;
     phone: string | null;
+    receipt_blocked: boolean;
 }
 
-export default function Index({ auth, hospitals, filters }: PageProps<{ hospitals: { data: Hospital[] }, filters: { search?: string } }>) {
+export default function Index({ auth, hospitals, filters }: PageProps<{ hospitals: { data: Hospital[], links: any[] }, filters: { search?: string } }>) {
     const { data, setData, post, patch, processing, errors, reset, clearErrors } = useForm({
         id: null as number | null,
         name: '',
@@ -64,6 +66,13 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
     const handleDelete = (hospital: Hospital) => {
         if (confirm(`Are you sure you want to delete the hospital "${hospital.name}"?`)) {
             router.delete(route('hospitals.destroy', hospital.id));
+        }
+    };
+
+    const handleToggleBlock = (hospital: Hospital) => {
+        const action = hospital.receipt_blocked ? 'unblock' : 'block';
+        if (confirm(`Are you sure you want to ${action} ${hospital.name}? This will affect result access for all its patients.`)) {
+            router.post(route('hospitals.toggle-receipt-block', hospital.id), {}, { preserveScroll: true });
         }
     };
 
@@ -194,8 +203,13 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                                                             <div className="h-8 w-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center mr-3">
                                                                 <Building2 className="h-5 w-5 text-indigo-500" />
                                                             </div>
-                                                            <div className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                                                            <div className="text-sm font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
                                                                 {hospital.name}
+                                                                {hospital.receipt_blocked && (
+                                                                    <span className="px-2 py-0.5 bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 text-[10px] font-bold rounded-full border border-red-200 dark:border-red-800">
+                                                                        BLOCKED
+                                                                    </span>
+                                                                )}
                                                             </div>
                                                         </div>
                                                     </td>
@@ -223,6 +237,15 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                                                             <button onClick={() => handleDelete(hospital)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400">
                                                                 <Trash2 className="h-5 w-5" />
                                                             </button>
+                                                            {auth?.user?.is_super_admin || auth?.user?.permissions?.includes('admin') || auth?.user?.role === 'admin' ? (
+                                                                <button 
+                                                                    onClick={() => handleToggleBlock(hospital)} 
+                                                                    className={hospital.receipt_blocked ? "text-red-500 hover:text-red-700" : "text-gray-400 hover:text-gray-600"}
+                                                                    title={hospital.receipt_blocked ? "Unblock Hospital" : "Block Hospital"}
+                                                                >
+                                                                    {hospital.receipt_blocked ? <ShieldOff className="h-5 w-5" /> : <Shield className="h-5 w-5" />}
+                                                                </button>
+                                                            ) : null}
                                                         </div>
                                                     </td>
                                                 </tr>
@@ -236,6 +259,9 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                                             )}
                                         </tbody>
                                     </table>
+                                </div>
+                                <div className="p-4 border-t border-gray-200 dark:border-gray-700">
+                                    <Pagination links={hospitals.links} />
                                 </div>
                             </div>
                         </div>

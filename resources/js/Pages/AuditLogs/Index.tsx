@@ -14,6 +14,8 @@ import {
 import { useState } from 'react';
 import TextInput from '@/Components/TextInput';
 import { XCircle } from 'lucide-react';
+import Pagination from '@/Components/Pagination';
+import PrimaryButton from '@/Components/PrimaryButton';
 
 interface AuditLog {
     id: number;
@@ -41,12 +43,33 @@ interface PaginatedLogs {
 
 export default function Index({ auth, logs, filters }: PageProps<{
     logs: PaginatedLogs;
-    filters: { table?: string; action?: string };
+    filters: { table?: string; action?: string; search?: string; start_date?: string; end_date?: string };
 }>) {
     const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
+    const [searchTerm, setSearchTerm] = useState(filters.search || '');
+    const [startDate, setStartDate] = useState(filters.start_date || '');
+    const [endDate, setEndDate] = useState(filters.end_date || '');
+
     const handleFilter = (key: string, value: string) => {
-        router.get(route('audit-logs.index'), { ...filters, [key]: value }, { preserveState: true });
+        const newFilters = {
+            ...filters,
+            search: searchTerm,
+            start_date: startDate,
+            end_date: endDate,
+            [key]: value
+        };
+        router.get(route('audit-logs.index'), newFilters, { preserveState: true });
+    };
+
+    const handleSearchSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        router.get(route('audit-logs.index'), {
+            ...filters,
+            search: searchTerm,
+            start_date: startDate,
+            end_date: endDate
+        }, { preserveState: true });
     };
 
     const getActionColor = (action: string) => {
@@ -67,34 +90,93 @@ export default function Index({ auth, logs, filters }: PageProps<{
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-6">
                     {/* Filters */}
-                    <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700 flex gap-4">
-                        <div className="flex-1">
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Filter by Model</label>
-                            <select
-                                className="w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md text-sm"
-                                value={filters.table || ''}
-                                onChange={(e) => handleFilter('table', e.target.value)}
-                            >
-                                <option value="">All Models</option>
-                                <option value="patients">Patients</option>
-                                <option value="tests">Tests</option>
-                                <option value="test_orders">Test Orders</option>
-                                <option value="test_results">Test Results</option>
-                                <option value="users">Users</option>
-                            </select>
-                        </div>
-                        <div className="flex-1">
-                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Filter by Action</label>
-                            <select
-                                className="w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md text-sm"
-                                value={filters.action || ''}
-                                onChange={(e) => handleFilter('action', e.target.value)}
-                            >
-                                <option value="">All Actions</option>
-                                <option value="created">Created</option>
-                                <option value="updated">Updated</option>
-                                <option value="deleted">Deleted</option>
-                            </select>
+                    <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700 space-y-4">
+                        <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                            <div className="md:col-span-2">
+                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Search Audit Logs</label>
+                                <div className="relative">
+                                    <input
+                                        type="text"
+                                        className="w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md text-sm pl-3 pr-10 py-2 focus:ring-indigo-500 focus:border-indigo-500"
+                                        placeholder="Search actor, table, changes text, IP..."
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                    />
+                                    <button type="submit" className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                                        <Search className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Start Date</label>
+                                <input
+                                    type="date"
+                                    className="w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                    value={startDate}
+                                    onChange={(e) => setStartDate(e.target.value)}
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">End Date</label>
+                                <input
+                                    type="date"
+                                    className="w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                    value={endDate}
+                                    onChange={(e) => setEndDate(e.target.value)}
+                                />
+                            </div>
+                        </form>
+
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pt-2 border-t dark:border-gray-700">
+                            <div className="flex flex-1 flex-wrap gap-4">
+                                <div className="w-full md:w-48">
+                                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Filter by Model</label>
+                                    <select
+                                        className="w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                        value={filters.table || ''}
+                                        onChange={(e) => handleFilter('table', e.target.value)}
+                                    >
+                                        <option value="">All Models</option>
+                                        <option value="patients">Patients</option>
+                                        <option value="tests">Tests</option>
+                                        <option value="test_orders">Test Orders</option>
+                                        <option value="test_results">Test Results</option>
+                                        <option value="users">Users</option>
+                                    </select>
+                                </div>
+                                <div className="w-full md:w-48">
+                                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1">Filter by Action</label>
+                                    <select
+                                        className="w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 rounded-md text-sm focus:ring-indigo-500 focus:border-indigo-500"
+                                        value={filters.action || ''}
+                                        onChange={(e) => handleFilter('action', e.target.value)}
+                                    >
+                                        <option value="">All Actions</option>
+                                        <option value="created">Created</option>
+                                        <option value="updated">Updated</option>
+                                        <option value="deleted">Deleted</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="flex gap-2 self-end">
+                                <PrimaryButton onClick={handleSearchSubmit} className="px-6">
+                                    Apply Filter
+                                </PrimaryButton>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setSearchTerm('');
+                                        setStartDate('');
+                                        setEndDate('');
+                                        router.get(route('audit-logs.index'), {});
+                                    }}
+                                    className="px-4 py-2 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-md text-sm font-semibold hover:bg-gray-200"
+                                >
+                                    Reset
+                                </button>
+                            </div>
                         </div>
                     </div>
 
@@ -172,6 +254,12 @@ export default function Index({ auth, logs, filters }: PageProps<{
                                 )}
                             </tbody>
                         </table>
+                        <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex flex-col md:flex-row justify-between items-center gap-4 bg-gray-50/50 dark:bg-gray-900/10">
+                            <div className="text-sm text-gray-500">
+                                Showing {logs.data.length} of {logs.total} records
+                            </div>
+                            <Pagination links={logs.links} />
+                        </div>
                     </div>
                 </div>
             </div>

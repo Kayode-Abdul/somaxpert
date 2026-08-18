@@ -156,6 +156,65 @@ class SyncController extends Controller
     }
 
     /**
+     * Handle Cloud License Activation for Desktop instances.
+     */
+    public function activate(Request $request)
+    {
+        $request->validate([
+            'access_key' => 'required|string',
+            'lab_sync_id' => 'required|string',
+        ]);
+
+        $key = \App\Models\AccessKey::where('key', $request->access_key)
+            ->where('is_activated', false)
+            ->first();
+
+        if (!$key) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Invalid or already activated access key.'
+            ], 422);
+        }
+
+        $lab = \App\Models\Lab::where('sync_id', $request->lab_sync_id)->first();
+
+        if (!$lab) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Laboratory not found on the live server.'
+            ], 404);
+        }
+
+        // Calculate new expiry date on the live server
+        $currentExpiry = $lab->expires_at && $lab->expires_at->isFuture()
+            ? $lab->expires_at
+            : now();
+
+        $newExpiry = $currentExpiry->addDays($key->duration_days);
+
+        // Update Lab on live server
+        $lab->update([
+            'expires_at' => $newExpiry,
+            'is_active' => true,
+        ]);
+
+        // Mark Key as activated on live server
+        $key->update([
+            'lab_id' => $lab->id,
+            'is_activated' => true,
+            'activated_at' => now(),
+            'expires_at' => $newExpiry,
+        ]);
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Activation successful.',
+            'new_expires_at' => $newExpiry->toIso8601String(),
+            'duration_days' => $key->duration_days
+        ]);
+    }
+
+    /**
      * The definitive list of tables that the offline app is allowed to interact with.
      */
     protected function getAllowedSyncTables(): array

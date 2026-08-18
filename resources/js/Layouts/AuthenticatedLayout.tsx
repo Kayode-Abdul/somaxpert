@@ -4,7 +4,7 @@ import NavLink from '@/Components/NavLink';
 import ResponsiveNavLink from '@/Components/ResponsiveNavLink';
 import { Link, usePage } from '@inertiajs/react';
 import { PropsWithChildren, ReactNode, useEffect, useState } from 'react';
-import { Building2, ChevronDown } from 'lucide-react';
+import { Building2, ChevronDown, Moon, Sun } from 'lucide-react';
 import Toast from '@/Components/Toast';
 import { PageProps, User } from '@/types';
 
@@ -29,6 +29,21 @@ export default function Authenticated({
         message: null,
         type: 'success',
     });
+
+    const [theme, setTheme] = useState(
+        typeof window !== 'undefined' && localStorage.theme === 'dark' ? 'dark' : 'light'
+    );
+
+    const toggleTheme = () => {
+        const newTheme = theme === 'dark' ? 'light' : 'dark';
+        setTheme(newTheme);
+        localStorage.setItem('theme', newTheme);
+        if (newTheme === 'dark') {
+            document.documentElement.classList.add('dark');
+        } else {
+            document.documentElement.classList.remove('dark');
+        }
+    };
 
     useEffect(() => {
         if (flash.success) {
@@ -70,7 +85,7 @@ export default function Authenticated({
                                     {user.labs && (user.labs.length > 1 || !user.lab) && user.labs.length > 0 ? (
                                         <Dropdown>
                                             <Dropdown.Trigger>
-                                                <button className="flex items-center gap-1 px-3 py-1 text-sm font-bold text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-gray-700 rounded-lg border border-gray-200 dark:border-gray-600 hover:border-indigo-500 transition-colors uppercase tracking-tight">
+                                                <button className="flex items-center gap-1 px-3 py-1 text-sm font-bold text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-gray-700 rounded-lg border border-gray-200 dark:border-gray-600 hover:border-brand-500 transition-colors uppercase tracking-tight">
                                                     {user.lab?.name || 'Select Laboratory'}
                                                     <ChevronDown className="w-4 h-4 text-gray-400" />
                                                 </button>
@@ -87,7 +102,7 @@ export default function Authenticated({
                                                         as="button"
                                                         className={`flex w-full items-center gap-2 text-left ${lab.id === user.lab_id ? 'bg-gray-100 dark:bg-gray-700 font-bold' : ''}`}
                                                     >
-                                                        <Building2 className={`w-4 h-4 ${lab.id === user.lab_id ? 'text-indigo-500' : 'text-gray-400'}`} />
+                                                        <Building2 className={`w-4 h-4 ${lab.id === user.lab_id ? 'text-brand-500' : 'text-gray-400'}`} />
                                                         {lab.name}
                                                     </Dropdown.Link>
                                                 ))}
@@ -118,7 +133,7 @@ export default function Authenticated({
                                             route().current('samples.*') ||
                                             route().current('test-categories.*') ||
                                             route().current('tests.*')
-                                            ? 'border-b-2 border-indigo-400 text-gray-900 dark:text-gray-100'
+                                            ? 'border-b-2 border-brand-400 text-gray-900 dark:text-gray-100'
                                             : 'border-b-2 border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:text-gray-400 dark:hover:border-gray-700 dark:hover:text-gray-300'
                                             }`}>
                                             Tests
@@ -159,6 +174,9 @@ export default function Authenticated({
                                                 <Dropdown.Link href={route('sensitivities.index')}>
                                                     Sensitivities
                                                 </Dropdown.Link>
+                                                <Dropdown.Link href={route('culture-isolates.index')}>
+                                                    Culture Isolates
+                                                </Dropdown.Link>
                                             </>
                                         )}
                                     </Dropdown.Content>
@@ -184,7 +202,7 @@ export default function Authenticated({
                                                     route().current('doctors.*') ||
                                                     route().current('hmos.*') ||
                                                     route().current('patient-classifications.*')
-                                                    ? 'border-b-2 border-indigo-400 text-gray-900 dark:text-gray-100'
+                                                    ? 'border-b-2 border-brand-400 text-gray-900 dark:text-gray-100'
                                                     : 'border-b-2 border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700 dark:text-gray-400 dark:hover:border-gray-700 dark:hover:text-gray-300'
                                                     }`}>
                                                     Referrals & HMOs
@@ -256,6 +274,12 @@ export default function Authenticated({
                                             active={route().current('super-admin.access-keys.*')}
                                         >
                                             Access Keys
+                                        </NavLink>
+                                        <NavLink
+                                            href={route('super-admin.settings.index')}
+                                            active={route().current('super-admin.settings.*')}
+                                        >
+                                            System Settings
                                         </NavLink>
                                     </>
                                 )}
@@ -357,28 +381,28 @@ export default function Authenticated({
                     }
                 >
                     <div className="space-y-1 pb-3 pt-2">
-                        <ResponsiveNavLink
-                            href={route('dashboard')}
-                            active={route().current('dashboard')}
-                        >
+                        <ResponsiveNavLink href={route('dashboard')} active={route().current('dashboard')}>
                             Dashboard
                         </ResponsiveNavLink>
-                        <ResponsiveNavLink
-                            href={route('test-orders.index')}
-                            active={route().current('test-orders.*')}
-                        >
-                            Test Orders
+                        <ResponsiveNavLink href={route('appointments.index')} active={route().current('appointments.*')}>
+                            Appointments
                         </ResponsiveNavLink>
-                        <ResponsiveNavLink
-                            href={route('patients.index')}
-                            active={route().current('patients.*')}
-                        >
+                        <ResponsiveNavLink href={route('test-orders.index')} active={route().current('test-orders.*')}>
+                            Orders
+                        </ResponsiveNavLink>
+                        <ResponsiveNavLink href={route('test-results.index')} active={route().current('test-results.*')}>
+                            Results
+                        </ResponsiveNavLink>
+                        <ResponsiveNavLink href={route('patients.index')} active={route().current('patients.*')}>
                             Patients
                         </ResponsiveNavLink>
-                        <ResponsiveNavLink
-                            href={route('accounting.index')}
-                            active={route().current('accounting.*')}
-                        >
+                        <ResponsiveNavLink href={route('samples.index')} active={route().current('samples.*')}>
+                            Samples
+                        </ResponsiveNavLink>
+                        <ResponsiveNavLink href={route('payments.index')} active={route().current('payments.*')}>
+                            Billing
+                        </ResponsiveNavLink>
+                        <ResponsiveNavLink href={route('accounting.index')} active={route().current('accounting.*')}>
                             Accounting
                         </ResponsiveNavLink>
 
@@ -391,6 +415,13 @@ export default function Authenticated({
                                 <ResponsiveNavLink href={route('doctors.index')} active={route().current('doctors.*')}>Doctors</ResponsiveNavLink>
                                 <ResponsiveNavLink href={route('hmos.index')} active={route().current('hmos.*')}>HMOs</ResponsiveNavLink>
                                 <ResponsiveNavLink href={route('patient-classifications.index')} active={route().current('patient-classifications.*')}>Classifications</ResponsiveNavLink>
+                                <div className="pt-4 pb-1 border-t border-gray-200 dark:border-gray-600">
+                                    <div className="px-4 text-xs font-semibold text-gray-400 uppercase">Configuration</div>
+                                </div>
+                                <ResponsiveNavLink href={route('test-categories.index')} active={route().current('test-categories.*')}>Test Categories</ResponsiveNavLink>
+                                <ResponsiveNavLink href={route('tests.index')} active={route().current('tests.*')}>Test Catalog</ResponsiveNavLink>
+                                <ResponsiveNavLink href={route('sensitivities.index')} active={route().current('sensitivities.*')}>Sensitivities</ResponsiveNavLink>
+                                <ResponsiveNavLink href={route('culture-isolates.index')} active={route().current('culture-isolates.*')}>Culture Isolates</ResponsiveNavLink>
                             </>
                         )}
                         
@@ -404,6 +435,17 @@ export default function Authenticated({
                         
                         {hasPermission(user, 'lab.settings') && (
                             <ResponsiveNavLink href={route('lab.settings.edit')} active={route().current('lab.settings.*')}>Lab Settings</ResponsiveNavLink>
+                        )}
+                        
+                        {user.is_super_admin && (
+                            <>
+                                <div className="pt-4 pb-1 border-t border-gray-200 dark:border-gray-600">
+                                    <div className="px-4 text-xs font-semibold text-gray-400 uppercase">Super Admin</div>
+                                </div>
+                                <ResponsiveNavLink href={route('super-admin.labs.index')} active={route().current('super-admin.labs.*')}>Manage Labs</ResponsiveNavLink>
+                                <ResponsiveNavLink href={route('super-admin.access-keys.index')} active={route().current('super-admin.access-keys.*')}>Access Keys</ResponsiveNavLink>
+                                <ResponsiveNavLink href={route('super-admin.settings.index')} active={route().current('super-admin.settings.*')}>System Settings</ResponsiveNavLink>
+                            </>
                         )}
                     </div>
 
@@ -448,6 +490,17 @@ export default function Authenticated({
                 type={toast.type}
                 onClose={() => setToast({ ...toast, message: null })}
             />
+
+            {/* Floating Theme Toggle */}
+            <div className="fixed bottom-6 right-6 z-50 print:hidden">
+                <button
+                    onClick={toggleTheme}
+                    className="p-3 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded-full shadow-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 hover:shadow-xl hover:scale-110 transition-all focus:outline-none focus:ring-2 focus:ring-brand-500 dark:focus:ring-brand-400"
+                    title="Toggle Theme"
+                >
+                    {theme === 'dark' ? <Sun className="h-6 w-6" /> : <Moon className="h-6 w-6" />}
+                </button>
+            </div>
         </div>
     );
 }

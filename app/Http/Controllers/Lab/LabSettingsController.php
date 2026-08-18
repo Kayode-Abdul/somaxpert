@@ -50,6 +50,8 @@ class LabSettingsController extends Controller
             'phone' => 'nullable|string',
             'address' => 'nullable|string',
             'sync_url' => 'nullable|url|max:255',
+            'order_prefix' => 'nullable|string|max:10',
+            'sample_prefix' => 'nullable|string|max:10',
             'currency' => 'nullable|string|max:10',
             'pdf_margin_top' => 'nullable|numeric|min:0|max:10',
             'pdf_margin_bottom' => 'nullable|numeric|min:0|max:100',
@@ -57,6 +59,9 @@ class LabSettingsController extends Controller
             'web_margin_bottom' => 'nullable|numeric|min:0|max:20',
             'header_image' => 'nullable|image|max:2048', // 2MB Max
             'footer_image' => 'nullable|image|max:2048', // 2MB Max
+            'hidden_signature_departments' => 'nullable|array',
+            'hidden_signature_departments.*.name' => 'required|string|max:255',
+            'hidden_signature_departments.*.hide_when_verified' => 'boolean',
         ]);
 
         $updateData = collect($validated)->except(['header_image', 'footer_image'])->toArray();

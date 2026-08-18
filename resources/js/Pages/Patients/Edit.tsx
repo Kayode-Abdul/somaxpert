@@ -37,6 +37,7 @@ interface Patient {
     marital_status?: string;
     next_of_kin?: string;
     next_of_kin_phone?: string;
+    guardian_phone?: string;
     height?: number;
     weight?: number;
     bmi?: number;
@@ -59,6 +60,30 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
     doctors: Doctor[],
     hmos: MetadataItem[]
 }>) {
+    const initialAges = (() => {
+        if (!patient.date_of_birth) return { years: '', months: '', weeks: '', days: '' };
+        const dob = new Date(patient.date_of_birth);
+        if (isNaN(dob.getTime())) return { years: '', months: '', weeks: '', days: '' };
+        const now = new Date();
+        let years = now.getFullYear() - dob.getFullYear();
+        let months = now.getMonth() - dob.getMonth();
+        let days = now.getDate() - dob.getDate();
+        if (days < 0) {
+            months -= 1;
+            const prevMonth = new Date(now.getFullYear(), now.getMonth(), 0);
+            days += prevMonth.getDate();
+        }
+        if (months < 0) {
+            years -= 1;
+            months += 12;
+        }
+        if (years > 0) return { years: years.toString(), months: months > 0 ? months.toString() : '', weeks: '', days: '' };
+        if (months > 0) return { years: '', months: months.toString(), weeks: '', days: days > 0 ? days.toString() : '' };
+        const weeks = Math.floor(days / 7);
+        const remDays = days % 7;
+        return { years: '', months: '', weeks: weeks > 0 ? weeks.toString() : '', days: remDays > 0 ? remDays.toString() : '' };
+    })();
+
     const { data, setData, put, processing, errors } = useForm({
         ...patient,
         patient_classification_id: patient.patient_classification_id || '',
@@ -78,10 +103,11 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
         marital_status: patient.marital_status || '',
         next_of_kin: patient.next_of_kin || '',
         next_of_kin_phone: patient.next_of_kin_phone || '',
-        age_years: '' as string | number,
-        age_months: '' as string | number,
-        age_weeks: '' as string | number,
-        age_days: '' as string | number,
+        guardian_phone: patient.guardian_phone || '',
+        age_years: initialAges.years as string | number,
+        age_months: initialAges.months as string | number,
+        age_weeks: initialAges.weeks as string | number,
+        age_days: initialAges.days as string | number,
         blood_group: patient.blood_group || '',
         genotype: patient.genotype || '',
         height: patient.height || '',
@@ -108,6 +134,10 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
                     newData.age_weeks || 0,
                     newData.age_days || 0
                 );
+            }
+            if (field === 'age_years' && value) {
+                const years = Number(value);
+                newData.age_group = years < 18 ? 'Child' : 'Adult';
             }
             return newData;
         });
@@ -417,14 +447,25 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
                                             className="mt-1 block w-full"
                                             value={data.date_of_birth}
                                             onChange={(e) => {
-                                                setData((prev) => ({
-                                                    ...prev,
-                                                    date_of_birth: e.target.value,
-                                                    age_years: '',
-                                                    age_months: '',
-                                                    age_weeks: '',
-                                                    age_days: ''
-                                                }));
+                                                const newDob = e.target.value;
+                                                setData((prev) => {
+                                                    const newData = {
+                                                        ...prev,
+                                                        date_of_birth: newDob,
+                                                        age_years: '',
+                                                        age_months: '',
+                                                        age_weeks: '',
+                                                        age_days: ''
+                                                    };
+                                                    if (newDob) {
+                                                        const dobDate = new Date(newDob);
+                                                        const diff = new Date(Date.now() - dobDate.getTime());
+                                                        const years = Math.abs(diff.getUTCFullYear() - 1970);
+                                                        newData.age_group = years < 18 ? 'Child' : 'Adult';
+                                                        newData.age_years = years.toString();
+                                                    }
+                                                    return newData;
+                                                });
                                             }}
                                         />
                                         <InputError message={errors.date_of_birth} className="mt-2" />
@@ -562,6 +603,17 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
                                             value={data.address}
                                             onChange={(e) => setData('address', e.target.value)}
                                         />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="guardian_phone" value={data.age_group === 'Child' ? "Guardian Phone Number *" : "Guardian Phone Number"} />
+                                        <TextInput
+                                            id="guardian_phone"
+                                            className="mt-1 block w-full"
+                                            value={data.guardian_phone}
+                                            onChange={(e) => setData('guardian_phone', e.target.value)}
+                                            required={data.age_group === 'Child'}
+                                        />
+                                        <InputError message={errors.guardian_phone} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="nationality" value="Nationality" />

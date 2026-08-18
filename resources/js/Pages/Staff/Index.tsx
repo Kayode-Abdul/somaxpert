@@ -32,6 +32,7 @@ interface StaffMember {
     account_number?: string;
     permissions?: string[];
     signature_path?: string;
+    created_at: string;
 }
 
 interface Department {
@@ -53,14 +54,25 @@ interface PaginatedStaff {
     total: number;
 }
 
-export default function Index({ auth, staff, departments: initialDepartments, filters }: PageProps<{
+interface Role {
+    id: number;
+    name: string;
+    permissions?: string[];
+}
+
+export default function Index({ auth, staff, departments: initialDepartments, roles: initialRoles, filters }: PageProps<{
     staff: PaginatedStaff,
     departments: Department[],
+    roles: Role[],
     filters: { search?: string, role?: string }
 }>) {
     const [departments, setDepartments] = useState<Department[]>(initialDepartments);
     const [newDeptName, setNewDeptName] = useState('');
     const [addingDept, setAddingDept] = useState(false);
+
+    const [roles, setRoles] = useState<Role[]>(initialRoles || []);
+    const [newRoleName, setNewRoleName] = useState('');
+    const [addingRole, setAddingRole] = useState(false);
 
     const { data, setData, post, patch, processing, errors, reset, clearErrors, transform } = useForm({
         id: null as number | null,
@@ -88,13 +100,6 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
     const [memberToEdit, setMemberToEdit] = useState<StaffMember | null>(null);
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
 
-    const roles = [
-        { value: 'admin', label: 'Administrator' },
-        { value: 'supervisor', label: 'Supervisor' },
-        { value: 'pathologist', label: 'Pathologist' },
-        { value: 'lab_tech', label: 'Lab Technician' },
-    ];
-
     const handleAddDepartment = async () => {
         if (!newDeptName.trim()) return;
         setAddingDept(true);
@@ -109,6 +114,23 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
             console.error('Failed to add department:', error);
         } finally {
             setAddingDept(false);
+        }
+    };
+
+    const handleAddRole = async () => {
+        if (!newRoleName.trim()) return;
+        setAddingRole(true);
+        try {
+            const response = await axios.post(route('roles.store'), { name: newRoleName });
+            if (response.data.success) {
+                setRoles([...roles, response.data.role]);
+                setData('role', response.data.role.name);
+                setNewRoleName('');
+            }
+        } catch (error) {
+            console.error('Failed to add role:', error);
+        } finally {
+            setAddingRole(false);
         }
     };
 
@@ -174,8 +196,8 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
         router.get(route('staff.index'), { search: searchTerm }, { preserveState: true });
     };
 
-    const handleDeactivate = (member: StaffMember) => {
-        if (confirm(`Are you sure you want to deactivate ${member.first_name}?`)) {
+    const handleDelete = (member: StaffMember) => {
+        if (confirm(`Are you sure you want to delete ${member.first_name}?`)) {
             router.delete(route('staff.destroy', member.id));
         }
     };
@@ -322,8 +344,9 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
                                                     value={data.role}
                                                     onChange={(e) => setData('role', e.target.value)}
                                                 >
+                                                    <option value="">Select Role</option>
                                                     {roles.map(role => (
-                                                        <option key={role.value} value={role.value}>{role.label}</option>
+                                                        <option key={role.id} value={role.name}>{role.name}</option>
                                                     ))}
                                                 </select>
                                                 <InputError message={errors.role} className="mt-2" />
@@ -344,21 +367,38 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
                                             </div>
                                         </div>
 
-                                        {/* Add New Department */}
-                                        <div className="flex gap-2">
-                                            <TextInput
-                                                placeholder="Add new department..."
-                                                className="flex-1 text-sm"
-                                                value={newDeptName}
-                                                onChange={(e) => setNewDeptName(e.target.value)}
-                                            />
-                                            <SecondaryButton
-                                                type="button"
-                                                onClick={handleAddDepartment}
-                                                disabled={addingDept || !newDeptName.trim()}
-                                            >
-                                                <Plus className="h-4 w-4" />
-                                            </SecondaryButton>
+                                        {/* Add New Role & Department */}
+                                        <div className="">
+                                            <div className="flex gap-2">
+                                                <TextInput
+                                                    placeholder="Add new role..."
+                                                    className="flex-1 text-sm"
+                                                    value={newRoleName}
+                                                    onChange={(e) => setNewRoleName(e.target.value)}
+                                                />
+                                                <SecondaryButton
+                                                    type="button"
+                                                    onClick={handleAddRole}
+                                                    disabled={addingRole || !newRoleName.trim()}
+                                                >
+                                                    <Plus className="h-4 w-4" />
+                                                </SecondaryButton>
+                                            </div>
+                                            <div className="flex gap-2">
+                                                <TextInput
+                                                    placeholder="Add new department..."
+                                                    className="flex-1 text-sm"
+                                                    value={newDeptName}
+                                                    onChange={(e) => setNewDeptName(e.target.value)}
+                                                />
+                                                <SecondaryButton
+                                                    type="button"
+                                                    onClick={handleAddDepartment}
+                                                    disabled={addingDept || !newDeptName.trim()}
+                                                >
+                                                    <Plus className="h-4 w-4" />
+                                                </SecondaryButton>
+                                            </div>
                                         </div>
 
                                         <div className="flex items-center gap-2">
@@ -444,10 +484,10 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
                                                     <p className="text-[10px] text-gray-500 mb-1 font-bold">Standard Signature (400x300):</p>
                                                     {/* @ts-ignore */}
                                                     <div className="border dark:border-gray-600 rounded bg-white p-2 flex items-center justify-center w-[400px] h-[300px] overflow-hidden">
-                                                        <img 
-                                                            src={data.signature ? URL.createObjectURL(data.signature) : `/storage/${memberToEdit?.signature_path}`} 
-                                                            alt="Signature" 
-                                                            className="max-h-full max-w-full object-contain" 
+                                                        <img
+                                                            src={data.signature ? URL.createObjectURL(data.signature) : `/storage/${memberToEdit?.signature_path}`}
+                                                            alt="Signature"
+                                                            className="max-h-full max-w-full object-contain"
                                                         />
                                                     </div>
                                                 </div>
@@ -529,6 +569,7 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
                                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Name</th>
                                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Role/Dept</th>
                                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Status</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Registered</th>
                                                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Actions</th>
                                             </tr>
                                         </thead>
@@ -559,12 +600,15 @@ export default function Index({ auth, staff, departments: initialDepartments, fi
                                                             {member.is_active ? 'Active' : 'Inactive'}
                                                         </span>
                                                     </td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">
+                                                        {new Date(member.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                                                    </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                                         <div className="flex space-x-2">
                                                             <button onClick={() => handleEdit(member)} className="text-indigo-600 hover:text-indigo-900 dark:hover:text-indigo-400">
                                                                 <Edit className="h-5 w-5" />
                                                             </button>
-                                                            <button onClick={() => handleDeactivate(member)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400" title="Deactivate">
+                                                            <button onClick={() => handleDelete(member)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400" title="Delete">
                                                                 <Trash2 className="h-5 w-5" />
                                                             </button>
                                                         </div>
