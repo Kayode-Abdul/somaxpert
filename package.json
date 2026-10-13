@@ -86,6 +86,13 @@
             "artifactName": "somaxpert-${version}-${os}-${arch}.${ext}",
             "target": [
                 {
+                    "target": "pkg",
+                    "arch": [
+                        "x64",
+                        "arm64"
+                    ]
+                },
+                {
                     "target": "dmg",
                     "arch": [
                         "x64",
@@ -111,6 +118,29 @@
                 "!vendor/nativephp/php-bin/bin/mac/**/*",
                 "!vendor/nativephp/php-bin/bin/linux/**/*"
             ]
+        },
+        "nsis": {
+            "oneClick": false,
+            "perMachine": false,
+            "allowElevation": true,
+            "allowToChangeInstallationDirectory": true,
+            "createDesktopShortcut": true,
+            "createStartMenuShortcut": true,
+            "shortcutName": "somaXpert",
+            "uninstallDisplayName": "somaXpert",
+            "installerIcon": "build/icon.ico",
+            "uninstallerIcon": "build/icon.ico",
+            "runAfterFinish": true,
+            "deleteAppDataOnUninstall": false
+        },
+        "pkg": {
+            "installLocation": "/Applications",
+            "allowAnywhere": false,
+            "allowCurrentUserHome": false,
+            "allowRootDirectory": true,
+            "isRelocatable": false,
+            "isVersionChecked": false,
+            "overwriteAction": "upgrade"
         },
         "publish": [
             {
