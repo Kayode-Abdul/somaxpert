@@ -81,7 +81,6 @@ class TestOrderController extends Controller
             DB::raw('MAX(doctor_id) as doctor_id'),
             DB::raw('MAX(ordered_by) as ordered_by'),
             DB::raw('MAX(ordered_at) as ordered_at'),
-            DB::raw('MAX(notes) as notes'),
             DB::raw('SUM(price) as total_price'),
             DB::raw('SUM(discount) as total_discount'),
             DB::raw('SUM(amount_paid) as total_paid'),
@@ -90,11 +89,11 @@ class TestOrderController extends Controller
         ])
         ->groupBy('order_number', 'patient_id');
 
-        $groupedOrders = $query->orderByRaw('SUBSTRING_INDEX(order_number, "/", -1) DESC')
-            ->orderByRaw('CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(order_number, "/", 1), "-", -1) AS UNSIGNED) DESC')
-            ->orderBy('ordered_at', 'desc')
+        $groupedOrders = $query->orderByRaw('MAX(ordered_at) DESC')
+            ->orderByRaw('MAX(id) DESC')
             ->paginate(15)
             ->withQueryString();
+
         
         // Eager load relations for the paginated items
         $groupedOrders->load(['patient', 'orderedBy', 'hospital', 'doctor']);
@@ -104,11 +103,14 @@ class TestOrderController extends Controller
         $testsByOrder = TestOrder::whereIn('order_number', $orderNumbers)
             ->with('test')
             ->get()
-            ->groupBy('order_number');
+            ->groupBy(function ($item) {
+                return $item->order_number . '_' . $item->patient_id;
+            });
 
         foreach ($groupedOrders as $order) {
-            $order->tests = isset($testsByOrder[$order->order_number])
-                ? $testsByOrder[$order->order_number]->pluck('test.test_name')->toArray()
+            $batchKey = $order->order_number . '_' . $order->patient_id;
+            $order->tests = isset($testsByOrder[$batchKey])
+                ? $testsByOrder[$batchKey]->pluck('test.test_name')->toArray()
                 : [];
             // Calculate balance with explicit casting
             $paid = (float)($order->total_paid ?? 0);
@@ -395,7 +397,7 @@ class TestOrderController extends Controller
     {
         $this->authorize('orders.create');
         return Inertia::render('TestOrders/Create', [
-            'patients' => Patient::where('is_active', true)->get(['id', 'first_name', 'last_name', 'patient_id', 'patient_type', 'hmo_id', 'hospital_id', 'doctor_id', 'sex', 'phone']),
+            'patients' => Patient::where('is_active', true)->get(['id', 'first_name', 'last_name', 'patient_id', 'patient_type', 'hmo_id', 'hospital_id', 'doctor_id', 'sex', 'phone', 'wallet_balance']),
             'hospitals' => \App\Models\Hospital::where('is_active', true)->get(['id', 'name']),
             'doctors' => \App\Models\Doctor::where('is_active', true)->get(['id', 'name', 'hospital_id']),
             'tests' => Test::where('is_active', true)
@@ -427,7 +429,7 @@ class TestOrderController extends Controller
         $discountInput = $validated['discount'] ?? 0;
         $discountType = $validated['discount_type'] ?? 'amount';
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $patient, $tests, $discountInput, $discountType) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $patient, $tests, $discountInput, $discountType, $request) {
             // Acquire a pessimistic lock on the Lab record.
             // This forces any concurrent order creations for this lab to wait,
             // strictly serializing order number and sample ID generation, preventing
@@ -467,9 +469,10 @@ class TestOrderController extends Controller
                 : $discountInput;
 
             $totalPayable = max(0, $totalPrice - $totalDiscount);
-            $walletUsed = min((float) ($patient->wallet_balance ?? 0), $totalPayable);
+            $useWallet = $request->boolean('use_wallet', false);
+            $walletUsed = $useWallet ? min((float) ($patient->wallet_balance ?? 0), $totalPayable) : 0;
             $remainingToPay = max(0, $totalPayable - $walletUsed);
-            $cashPaid = (float) $validated['amount_paid'];
+            $cashPaid = (float) ($validated['amount_paid'] ?? 0);
             $excess = 0;
 
             if ($cashPaid > $remainingToPay) {
@@ -481,32 +484,34 @@ class TestOrderController extends Controller
 
             // ONE order number for the entire batch
             $yearShort = date('y');
-            $orderPrefix = $lab->order_prefix ? trim($lab->order_prefix) . '-' : '';
-            $likePattern = $orderPrefix . '%/' . $yearShort;
+            $fullPrefix = $lab->order_prefix ? trim($lab->order_prefix) . '-' : '';
 
-            $lastOrder = TestOrder::where('order_number', 'LIKE', $likePattern)
+            // Safely determine max sequence for this year across all existing orders for this lab
+            $recentOrders = TestOrder::where('order_number', 'LIKE', '%/' . $yearShort)
                 ->where('lab_id', $lab->id)
-                ->orderByRaw('CAST(SUBSTRING_INDEX(SUBSTRING_INDEX(order_number, "/", 1), "-", -1) AS UNSIGNED) DESC')
-                ->first();
+                ->orderBy('id', 'desc')
+                ->limit(100)
+                ->get();
 
-            $sequence = 1;
-            if ($lastOrder) {
-                $parts = explode('/', $lastOrder->order_number);
-                $prefixAndSeq = $parts[0];
-                if ($lab->order_prefix) {
-                    $seqStr = str_replace(trim($lab->order_prefix) . '-', '', $prefixAndSeq);
-                } else {
-                    $seqStr = $prefixAndSeq;
+            $maxSeq = 0;
+            foreach ($recentOrders as $ro) {
+                $parts = explode('/', $ro->order_number);
+                if (isset($parts[0]) && preg_match('/(\d+)$/', $parts[0], $m)) {
+                    $seqVal = intval($m[1]);
+                    if ($seqVal > $maxSeq) {
+                        $maxSeq = $seqVal;
+                    }
                 }
-                $sequence = intval($seqStr) + 1;
             }
 
-            $batchOrderNumber = $orderPrefix . str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
+            $sequence = $maxSeq + 1;
+            $batchOrderNumber = $fullPrefix . str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
+
 
             // Ensure uniqueness within the lab
             while (TestOrder::where('order_number', $batchOrderNumber)->where('lab_id', $lab->id)->exists()) {
                 $sequence++;
-                $batchOrderNumber = $orderPrefix . str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
+                $batchOrderNumber = $fullPrefix . str_pad($sequence, 3, '0', STR_PAD_LEFT) . '/' . $yearShort;
             }
 
             if ($excess > 0) {
@@ -588,10 +593,10 @@ class TestOrderController extends Controller
                     'order_number' => $batchOrderNumber,
                     'patient_id' => $patient->id,
                     'patient_type' => $patient_type,
-                    'hmo_id' => $hmo_id,
+                    'hmo_id' => $patient_type === 'hmo' ? $hmo_id : null,
                     'test_id' => $test->id,
-                    'hospital_id' => $validated['hospital_id'] ?? null,
-                    'doctor_id' => $validated['doctor_id'] ?? null,
+                    'hospital_id' => $patient_type === 'referred' ? ($validated['hospital_id'] ?? null) : null,
+                    'doctor_id' => $patient_type === 'referred' ? ($validated['doctor_id'] ?? null) : null,
                     'price' => $price,
                     'discount' => $orderDiscount,
                     'amount_paid' => $paymentForOrder,
@@ -608,23 +613,25 @@ class TestOrderController extends Controller
 
                 if (!empty($validated['sample_type'])) {
                     $sample_created = false;
-                    $samplePrefix = $lab->sample_prefix ? trim($lab->sample_prefix) . '-' : 'SMP-';
-                    $samplePattern = $samplePrefix . now()->format('Ymd') . '-%';
+                    $sampleFullPrefix = $lab->sample_prefix ? trim($lab->sample_prefix) . '-' : 'SMP-';
+                    $samplePattern = $sampleFullPrefix . now()->format('Ymd') . '-%';
 
                     // Because of the lockForUpdate() on the Lab, we are guaranteed exclusive access here!
                     $latestSpecimen = \App\Models\Specimen::withoutGlobalScopes()
                         ->where('sample_id', 'like', $samplePattern)
-                        ->orderByDesc('sample_id')
+                        ->orderByDesc('id')
                         ->first();
                     
                     $count = 1;
                     if ($latestSpecimen) {
                         $parts = explode('-', $latestSpecimen->sample_id);
-                        $count = intval(end($parts)) + 1;
+                        if (preg_match('/(\d+)$/', end($parts), $m)) {
+                            $count = intval($m[1]) + 1;
+                        }
                     }
 
                     while (!$sample_created) {
-                        $sampleId = $samplePrefix . now()->format('Ymd') . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
+                        $sampleId = $sampleFullPrefix . now()->format('Ymd') . '-' . str_pad($count, 4, '0', STR_PAD_LEFT);
 
                         try {
                             \App\Models\Specimen::create([
@@ -726,7 +733,7 @@ class TestOrderController extends Controller
             'doctor' => $firstOrder->doctor,
             'notes' => $firstOrder->notes,
             'sample_type' => $firstOrder->sample_type,
-            'patients' => Patient::where('is_active', true)->get(['id', 'first_name', 'last_name', 'patient_id', 'patient_type', 'hmo_id', 'hospital_id', 'doctor_id', 'sex', 'phone']),
+            'patients' => Patient::where('is_active', true)->get(['id', 'first_name', 'last_name', 'patient_id', 'patient_type', 'hmo_id', 'hospital_id', 'doctor_id', 'sex', 'phone', 'wallet_balance']),
             'hospitals' => \App\Models\Hospital::where('is_active', true)->get(['id', 'name']),
             'doctors' => \App\Models\Doctor::where('is_active', true)->get(['id', 'name', 'hospital_id']),
             'tests' => Test::where('is_active', true)->with(['hmoPrices', 'hospitalPrices'])->get(['id', 'test_name', 'test_code', 'price_walk_in', 'price_hmo', 'price_doctor_referred', 'has_subtests', 'subtest_definitions']),
@@ -754,7 +761,7 @@ class TestOrderController extends Controller
             'hmo_id' => 'nullable|exists:hmos,id',
         ]);
 
-        DB::transaction(function () use ($orderNumber, $validated) {
+        DB::transaction(function () use ($orderNumber, $validated, $request) {
             $existingOrders = TestOrder::where('order_number', $orderNumber)->get();
             $old_patient_id = $existingOrders->first()->patient_id;
             $new_patient_id = $validated['patient_id'];
@@ -771,9 +778,9 @@ class TestOrderController extends Controller
                 // If the test is NOT in the new list, we delete its results/specimens?
                 // User said: "remove the test". So yes.
                 if (!in_array($order->test_id, $validated['test_ids'])) {
-                     \App\Models\Payment::where('test_order_id', $order->id)->delete();
-                     \App\Models\TestResult::where('test_order_id', $order->id)->delete();
-                     \App\Models\Specimen::where('test_order_id', $order->id)->delete();
+                     \App\Models\Payment::where('test_order_id', $order->id)->get()->each->delete();
+                     \App\Models\TestResult::where('test_order_id', $order->id)->get()->each->delete();
+                     \App\Models\Specimen::where('test_order_id', $order->id)->get()->each->delete();
                      $order->delete();
                 }
             }
@@ -810,13 +817,16 @@ class TestOrderController extends Controller
             $prices = [];
 
             foreach ($allTests as $test) {
-                // Price logic...
+                $patient_type = $validated['patient_type'] ?? $patient->patient_type;
+                $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
+                $hospital_id = $validated['hospital_id'] ?? null;
+
                 $price = $test->price_walk_in;
-                if ($patient->patient_type === 'hmo' && $patient->hmo_id) {
-                    $hmoPrice = \App\Models\TestHmoPrice::where('test_id', $test->id)->where('hmo_id', $patient->hmo_id)->first();
+                if ($patient_type === 'hmo' && $hmo_id) {
+                    $hmoPrice = \App\Models\TestHmoPrice::where('test_id', $test->id)->where('hmo_id', $hmo_id)->first();
                     $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
-                } elseif ($patient->patient_type === 'referred' && $validated['hospital_id']) {
-                    $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)->where('hospital_id', $validated['hospital_id'])->first();
+                } elseif ($patient_type === 'referred' && $hospital_id) {
+                    $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)->where('hospital_id', $hospital_id)->first();
                     $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
                 }
                 $prices[$test->id] = $price;
@@ -825,7 +835,7 @@ class TestOrderController extends Controller
 
             $firstPayment = \App\Models\Payment::whereIn('test_order_id', $existingOrders->pluck('id'))->first();
             $paymentMethod = $firstPayment ? $firstPayment->payment_method : 'Cash';
-            \App\Models\Payment::whereIn('test_order_id', $existingOrders->pluck('id'))->delete();
+            \App\Models\Payment::whereIn('test_order_id', $existingOrders->pluck('id'))->get()->each->delete();
 
             $discountInput = $validated['discount'] ?? 0;
             $discountType = $validated['discount_type'] ?? 'amount';
@@ -833,10 +843,26 @@ class TestOrderController extends Controller
                 ? ($totalPrice * $discountInput) / 100
                 : $discountInput;
 
+            // Revert old wallet transactions for this order to prevent double-deduction
+            $oldWalletTx = \App\Models\PatientWalletTransaction::where('order_number', $orderNumber)->get();
+            foreach ($oldWalletTx as $tx) {
+                $txPatient = Patient::find($tx->patient_id);
+                if ($txPatient) {
+                    if ($tx->type === 'payment') {
+                        $txPatient->increment('wallet_balance', abs($tx->amount));
+                    } elseif ($tx->type === 'deposit') {
+                        $txPatient->decrement('wallet_balance', abs($tx->amount));
+                    }
+                }
+                $tx->delete();
+            }
+            $patient->refresh();
+
             $totalPayable = max(0, $totalPrice - $totalDiscount);
-            $walletUsed = min((float) ($patient->wallet_balance ?? 0), $totalPayable);
+            $useWallet = $request->boolean('use_wallet', false);
+            $walletUsed = $useWallet ? min((float) ($patient->wallet_balance ?? 0), $totalPayable) : 0;
             $remainingToPay = max(0, $totalPayable - $walletUsed);
-            $cashPaid = (float) $validated['amount_paid'];
+            $cashPaid = (float) ($validated['amount_paid'] ?? 0);
             $excess = 0;
 
             if ($cashPaid > $remainingToPay) {
@@ -902,11 +928,12 @@ class TestOrderController extends Controller
                     'patient_id' => $new_patient_id
                 ])->first();
 
+                $orderPatientType = $validated['patient_type'] ?? null;
                 $orderData = [
-                    'patient_type' => $validated['patient_type'] ?? null,
-                    'hmo_id' => $validated['hmo_id'] ?? null,
-                    'hospital_id' => $validated['hospital_id'],
-                    'doctor_id' => $validated['doctor_id'],
+                    'patient_type' => $orderPatientType,
+                    'hmo_id' => $orderPatientType === 'hmo' ? ($validated['hmo_id'] ?? null) : null,
+                    'hospital_id' => $orderPatientType === 'referred' ? ($validated['hospital_id'] ?? null) : null,
+                    'doctor_id' => $orderPatientType === 'referred' ? ($validated['doctor_id'] ?? null) : null,
                     'price' => $orderPrice,
                     'discount' => $orderDiscount,
                     'amount_paid' => $paymentForOrder,
@@ -991,13 +1018,25 @@ class TestOrderController extends Controller
         DB::transaction(function () use ($orderNumber) {
             $orders = TestOrder::where('order_number', $orderNumber)->get();
 
+            // Revert wallet transactions for this order
+            $oldWalletTx = \App\Models\PatientWalletTransaction::where('order_number', $orderNumber)->get();
+            foreach ($oldWalletTx as $tx) {
+                $txPatient = Patient::find($tx->patient_id);
+                if ($txPatient) {
+                    if ($tx->type === 'payment') {
+                        $txPatient->increment('wallet_balance', abs($tx->amount));
+                    } elseif ($tx->type === 'deposit') {
+                        $txPatient->decrement('wallet_balance', abs($tx->amount));
+                    }
+                }
+                $tx->delete();
+            }
+
             foreach ($orders as $order) {
                 // Delete related payments
-                \App\Models\Payment::where('test_order_id', $order->id)->delete();
-                // Delete related results if any
-                \App\Models\TestResult::where('test_order_id', $order->id)->delete();
-                // Delete related specimens if any
-                \App\Models\Specimen::where('test_order_id', $order->id)->delete();
+                \App\Models\Payment::where('test_order_id', $order->id)->get()->each->delete();
+                \App\Models\TestResult::where('test_order_id', $order->id)->get()->each->delete();
+                \App\Models\Specimen::where('test_order_id', $order->id)->get()->each->delete();
 
                 $order->delete();
             }

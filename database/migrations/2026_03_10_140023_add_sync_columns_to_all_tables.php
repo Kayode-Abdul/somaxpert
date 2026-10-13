@@ -51,7 +51,7 @@ return new class extends Migration {
                     $table->boolean('is_synced')->default(false)->after('sync_id');
                 }
                 if (!Schema::hasColumn($tableName, 'last_modified_at')) {
-                    $table->timestamp('last_modified_at')->useCurrent()->after('is_synced');
+                    $table->timestamp('last_modified_at')->nullable()->after('is_synced');
                 }
                 if (!Schema::hasColumn($tableName, 'deleted_at')) {
                     $table->softDeletes();

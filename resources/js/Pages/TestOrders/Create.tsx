@@ -35,6 +35,7 @@ interface Patient {
     doctor_id?: number | null;
     sex: string;
     phone?: string;
+    wallet_balance?: number | string;
 }
 
 interface Hospital {
@@ -109,6 +110,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
         sample_type: '',
         discount_type: 'amount',
         subtest_selections: {} as Record<number, string[]>,
+        use_wallet: false,
     });
 
     
@@ -414,7 +416,12 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
         : parseFloat(data.discount || '0');
 
     const totalPayable = Math.max(0, parseFloat(data.price) - discountValue);
-    const balanceDue = Math.max(0, totalPayable - parseFloat(data.amount_paid || '0'));
+    
+    const walletAvailable = parseFloat(selectedPatient?.wallet_balance?.toString() || '0');
+    const walletToUse = data.use_wallet ? Math.min(walletAvailable, totalPayable) : 0;
+    const amountPaidNum = parseFloat(data.amount_paid || '0');
+    const balanceDue = Math.max(0, totalPayable - walletToUse - amountPaidNum);
+    const excessPayment = Math.max(0, amountPaidNum - (totalPayable - walletToUse));
 
     return (
         <AuthenticatedLayout
@@ -764,6 +771,21 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                         </span>
                                     </div>
 
+                                    {(parseFloat(selectedPatient?.wallet_balance?.toString() || '0') > 0) && (
+                                        <div className="flex items-center gap-2 p-3 bg-indigo-50 dark:bg-indigo-900/30 rounded-lg border border-indigo-100 dark:border-indigo-800">
+                                            <input
+                                                type="checkbox"
+                                                id="use_wallet"
+                                                className="rounded border-gray-300 text-indigo-600 shadow-sm focus:ring-indigo-500"
+                                                checked={data.use_wallet}
+                                                onChange={(e) => setData('use_wallet', e.target.checked)}
+                                            />
+                                            <label htmlFor="use_wallet" className="text-sm font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer flex-1">
+                                                Use Wallet Balance ({currency}{parseFloat(selectedPatient!.wallet_balance as string).toLocaleString()} available)
+                                            </label>
+                                        </div>
+                                    )}
+
                                     <div>
                                         <InputLabel htmlFor="amount_paid" value="Amount Paid Now" />
                                         <div className="mt-1 relative">
@@ -803,6 +825,13 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                         <div className="bg-red-50 dark:bg-red-900/20 p-3 rounded text-sm text-red-800 dark:text-red-400 flex justify-between items-center font-bold">
                                             <span>Balance Due:</span>
                                             <span>{currency}{balanceDue.toLocaleString()}</span>
+                                        </div>
+                                    )}
+
+                                    {excessPayment > 0 && (
+                                        <div className="bg-emerald-50 dark:bg-emerald-900/20 p-3 rounded text-sm text-emerald-800 dark:text-emerald-400 flex justify-between items-center font-bold">
+                                            <span>To be deposited to Wallet:</span>
+                                            <span>+{currency}{excessPayment.toLocaleString()}</span>
                                         </div>
                                     )}
 

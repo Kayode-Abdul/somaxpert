@@ -12,10 +12,12 @@
     <!-- Offline-friendly: Using system fonts -->
 
     <!-- Scripts -->
-    <script src="https://js.paystack.co/v1/inline.js"></script>
+    @if(!env('NATIVEPHP_RUNNING', false) && !isset($_SERVER['NATIVEPHP_RUNNING']) && !getenv('NATIVEPHP_RUNNING'))
+    <script src="https://js.paystack.co/v1/inline.js" defer></script>
+    @endif
     @routes
     @viteReactRefresh
-    @vite(['resources/js/app.tsx', "resources/js/Pages/{$page['component']}.tsx"])
+    @vite(['resources/js/app.tsx'])
     @inertiaHead
     <script>
         if (localStorage.theme === 'dark' || (!('theme' in localStorage) && window.matchMedia('(prefers-color-scheme: dark)').matches)) {

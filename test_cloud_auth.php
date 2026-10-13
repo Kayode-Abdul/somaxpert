@@ -6,7 +6,7 @@ $kernel->bootstrap();
 
 $email = 'admin@apexlabs.com';
 $password = 'password';
-$syncUrl = 'https://labcheck.wandgits.com.ng/api/sync';
+$syncUrl = 'https://somaxpert.com/api/sync';
 
 try {
     $response = \Illuminate\Support\Facades\Http::timeout(15)->post("{$syncUrl}/login", [

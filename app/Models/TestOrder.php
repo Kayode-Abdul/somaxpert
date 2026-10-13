@@ -7,12 +7,13 @@ use App\Traits\Syncable;
 
 use App\Traits\Auditable;
 use App\Traits\HasLab;
+use App\Traits\TamperEvident;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class TestOrder extends Model
 {
-    use Syncable, SoftDeletes;
+    use Syncable, SoftDeletes, TamperEvident;
 
     use HasFactory, Auditable, HasLab;
 
@@ -46,11 +47,24 @@ class TestOrder extends Model
         'discount' => 'decimal:2',
     ];
 
-    protected $appends = ['balance'];
+    protected $appends = ['balance', 'net_price'];
 
     public function getBalanceAttribute()
     {
-        return $this->price - $this->amount_paid - $this->discount;
+        if (array_key_exists('balance', $this->attributes) && $this->attributes['balance'] !== null) {
+            return (float) $this->attributes['balance'];
+        }
+        $price = (float) ($this->price ?? $this->total_price ?? 0);
+        $amountPaid = (float) ($this->amount_paid ?? $this->total_paid ?? 0);
+        $discount = (float) ($this->discount ?? $this->total_discount ?? 0);
+        return max(0, $price - $discount - $amountPaid);
+    }
+
+    public function getNetPriceAttribute()
+    {
+        $price = (float) ($this->price ?? $this->total_price ?? 0);
+        $discount = (float) ($this->discount ?? $this->total_discount ?? 0);
+        return max(0, $price - $discount);
     }
 
     public function patient()
@@ -68,6 +82,11 @@ class TestOrder extends Model
         return $this->belongsTo(Hospital::class);
     }
 
+    public function hmo()
+    {
+        return $this->belongsTo(Hmo::class);
+    }
+
     public function doctor()
     {
         return $this->belongsTo(Doctor::class);
@@ -81,5 +100,10 @@ class TestOrder extends Model
     public function result()
     {
         return $this->hasOne(TestResult::class);
+    }
+
+    public function payments()
+    {
+        return $this->hasMany(Payment::class);
     }
 }

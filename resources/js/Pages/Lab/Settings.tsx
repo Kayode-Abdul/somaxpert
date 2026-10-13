@@ -215,8 +215,8 @@ export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; st
                                     <div className="space-y-6 animate-fade-in-up">
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 p-4 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-200 dark:border-gray-700">
                                             <div className="col-span-full">
-                                                <h3 className="text-sm font-bold text-gray-800 dark:text-gray-200 uppercase tracking-widest mb-1">Custom Prefixes</h3>
-                                                <p className="text-xs text-gray-500 mb-3">Add a short prefix to your generated IDs to distinguish your lab (e.g., "GD" for Global Diagnostics). Leave blank for default numbering.</p>
+                                                <h3 className="text-sm font-bold text-gray-800 dark:text-gray-200 uppercase tracking-widest mb-1">Custom Prefixes Setup</h3>
+                                                <p className="text-xs text-gray-500 mb-3">Add optional prefixes to your generated laboratory IDs.</p>
                                             </div>
                                             <div>
                                                 <InputLabel htmlFor="order_prefix" value="Order Prefix" />
@@ -228,7 +228,7 @@ export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; st
                                                     onChange={(e) => setData('order_prefix', e.target.value.toUpperCase())}
                                                     placeholder="e.g. GD"
                                                 />
-                                                <p className="mt-1 text-[10px] text-gray-500 italic">Result: GD-001/26</p>
+                                                <p className="mt-1 text-[10px] text-gray-500 italic">Result: GD-001/26 (Leave blank for standard 001/26)</p>
                                                 <InputError message={errors.order_prefix} className="mt-2" />
                                             </div>
 

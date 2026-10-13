@@ -261,8 +261,20 @@
                 @foreach($orders as $index => $order)
                 <tr>
                     <td>{{ $index + 1 }}</td>
-                    <td>{{ $order->test->test_name }}</td>
-                    <td style="text-align: right;">{{ $lab->currency ?? '₦' }}{{ number_format($order->price, 2) }}</td>
+                    <td>
+                        {{ $order->test->test_name }}
+                        @if(($order->discount ?? 0) > 0)
+                            <span style="font-size: 10px; color: #16a34a; margin-left: 5px;">(Discount: -{{ $lab->currency ?? '₦' }}{{ number_format($order->discount, 2) }})</span>
+                        @endif
+                    </td>
+                    <td style="text-align: right;">
+                        @if(($order->discount ?? 0) > 0)
+                            <span style="text-decoration: line-through; color: #9ca3af; font-size: 11px; margin-right: 4px;">{{ $lab->currency ?? '₦' }}{{ number_format($order->price, 2) }}</span>
+                            <span>{{ $lab->currency ?? '₦' }}{{ number_format($order->price - $order->discount, 2) }}</span>
+                        @else
+                            {{ $lab->currency ?? '₦' }}{{ number_format($order->price, 2) }}
+                        @endif
+                    </td>
                 </tr>
                 @endforeach
             </tbody>

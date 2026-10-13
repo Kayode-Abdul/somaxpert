@@ -13,6 +13,8 @@ use Illuminate\Support\Str;
 
 use App\Traits\HasLab;
 
+use App\Casts\LabEncrypted;
+
 class Patient extends Model
 {
     use Syncable, SoftDeletes;
@@ -51,21 +53,25 @@ class Patient extends Model
     public function getAgeAttribute()
     {
         if (!$this->date_of_birth) return 'N/A';
-        $dob = \Carbon\Carbon::parse($this->date_of_birth);
-        $diff = $dob->diff(now());
+        try {
+            $dob = \Carbon\Carbon::parse($this->date_of_birth);
+            $diff = $dob->diff(now());
 
-        $years = $diff->y;
-        $months = $diff->m;
-        $days = $diff->d;
+            $years = $diff->y;
+            $months = $diff->m;
+            $days = $diff->d;
 
-        if ($years > 0) {
-            return $months > 0 ? $years . ' Yrs ' . $months . ' Mos' : $years . ' Yrs';
+            if ($years > 0) {
+                return $months > 0 ? $years . ' Yrs ' . $months . ' Mos' : $years . ' Yrs';
+            }
+            if ($months > 0) {
+                return $days > 0 ? $months . ' Mos ' . $days . ' Days' : $months . ' Mos';
+            }
+            if ($days > 0) return $days . ' Days';
+            return 'Newborn';
+        } catch (\Throwable $e) {
+            return 'N/A';
         }
-        if ($months > 0) {
-            return $days > 0 ? $months . ' Mos ' . $days . ' Days' : $months . ' Mos';
-        }
-        if ($days > 0) return $days . ' Days';
-        return 'Newborn';
     }
 
     protected $fillable = [
@@ -106,12 +112,19 @@ class Patient extends Model
     ];
 
     protected $casts = [
-        'date_of_birth' => 'date',
         'is_active' => 'boolean',
         'height' => 'decimal:2',
         'weight' => 'decimal:2',
         'bmi' => 'decimal:2',
         'wallet_balance' => 'decimal:2',
+        
+        'phone' => LabEncrypted::class,
+        'email' => LabEncrypted::class,
+        'address' => LabEncrypted::class,
+        'date_of_birth' => LabEncrypted::class,
+        'next_of_kin' => LabEncrypted::class,
+        'next_of_kin_phone' => LabEncrypted::class,
+        'guardian_phone' => LabEncrypted::class,
     ];
 
     public function testOrders()

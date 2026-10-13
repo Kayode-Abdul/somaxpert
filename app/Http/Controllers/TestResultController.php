@@ -54,7 +54,11 @@ class TestResultController extends Controller
                         $sq->where('first_name', 'like', "%{$search}%")
                             ->orWhere('last_name', 'like', "%{$search}%")
                             ->orWhere('patient_id', 'like', "%{$search}%")
-                            ->orWhere(DB::raw("CONCAT(first_name, ' ', last_name)"), 'like', "%{$search}%");
+                            ->orWhere(function($concatQuery) use ($search) {
+                                $isSqlite = \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'sqlite';
+                                $concatStr = $isSqlite ? "first_name || ' ' || last_name" : "CONCAT(first_name, ' ', last_name)";
+                                $concatQuery->where(\Illuminate\Support\Facades\DB::raw($concatStr), 'like', "%{$search}%");
+                            });
                     });
             });
         }
@@ -69,11 +73,12 @@ class TestResultController extends Controller
           ->orderBy('test_order_id', 'asc')
           ->get()
           ->groupBy(function ($result) {
-              return $result->testOrder->order_number;
+              return ($result->testOrder->order_number ?? '') . '_' . ($result->testOrder->patient_id ?? '');
           });
 
         $transformed = $groupedOrders->getCollection()->map(function ($order) use ($allResults) {
-            $order->results = $allResults->get($order->order_number, collect([]));
+            $key = $order->order_number . '_' . $order->patient_id;
+            $order->results = $allResults->get($key, collect([]));
             if ($order->results->isEmpty()) return null;
 
             // Set aggregate properties for the UI
@@ -87,6 +92,18 @@ class TestResultController extends Controller
                 ? $order->results->max('verified_at')
                 : null;
                 
+            $orderPatientType = $firstResult->testOrder?->patient_type ?? $order->patient?->patient_type;
+            
+            // Calculate exact balance from the database, not just from the subset of orders with results
+            $allOrdersInBatch = TestOrder::where('order_number', $order->order_number)->get();
+            $totalPrice = $allOrdersInBatch->sum('price');
+            $totalDiscount = $allOrdersInBatch->sum('discount');
+            $totalPaid = $allOrdersInBatch->sum('amount_paid');
+            $batchBalance = max(0, ($totalPrice - $totalDiscount) - $totalPaid);
+            
+            $order->orderPatientType = $orderPatientType;
+            $order->batchBalance = $batchBalance;
+
             $order->hospitalBlocked = $firstResult->testOrder && $firstResult->testOrder->hospital 
                 ? $firstResult->testOrder->hospital->receipt_blocked 
                 : false;
@@ -108,7 +125,7 @@ class TestResultController extends Controller
         $orderNumber = str_replace('-', '/', $orderNumber);
         $results = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
             $q->where('order_number', $orderNumber);
-        })->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
+        })->with(['testOrder.patient.hmo', 'testOrder.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
 
         if ($results->isEmpty()) {
             abort(404);
@@ -116,11 +133,21 @@ class TestResultController extends Controller
 
         $firstResult = $results->first();
 
+        $orders = TestOrder::where('order_number', $orderNumber)->get();
+        $firstOrder = $orders->first();
+        
+        $totalPrice = $orders->sum('price');
+        $totalDiscount = $orders->sum('discount');
+        $totalPaid = $orders->sum('amount_paid');
+        $batchBalance = max(0, ($totalPrice - $totalDiscount) - $totalPaid);
+
         return Inertia::render('TestResults/Show', [
             'results' => $results,
             'lab' => $firstResult->testOrder?->lab,
             'order_number' => $orderNumber,
-            'hospitalBlocked' => $firstResult->testOrder?->hospital ? $firstResult->testOrder->hospital->receipt_blocked : false,
+            'hospitalBlocked' => $firstOrder?->hospital ? $firstOrder->hospital->receipt_blocked : false,
+            'batchBalance' => $batchBalance,
+            'orderPatientType' => $firstOrder?->patient_type ?? $firstOrder?->patient?->patient_type,
         ]);
     }
 
@@ -141,7 +168,11 @@ class TestResultController extends Controller
             } elseif (strcasecmp($patient->age_group, 'adult') === 0) {
                 $isChild = false;
             } elseif ($patient->date_of_birth) {
-                $isChild = $patient->date_of_birth->diffInYears(now()) < 18;
+                try {
+                    $isChild = \Carbon\Carbon::parse($patient->date_of_birth)->diffInYears(now()) < 18;
+                } catch (\Throwable $e) {
+                    $isChild = false;
+                }
             }
 
             // Priority: sex-specific > age-specific > general
@@ -221,6 +252,19 @@ class TestResultController extends Controller
         }
     }
 
+    private function markAsPrinted($results)
+    {
+        $firstResult = $results->first();
+        if ($firstResult && !$firstResult->printed_at) {
+            $now = now();
+            foreach ($results as $result) {
+                if (!$result->printed_at) {
+                    $result->update(['printed_at' => $now]);
+                }
+            }
+        }
+    }
+
     public function downloadPdf(string $orderNumber)
     {
         $this->authorize('orders.view');
@@ -236,13 +280,14 @@ class TestResultController extends Controller
             }
         }
 
-        $results = $query->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
+        $results = $query->with(['testOrder.patient.hmo', 'testOrder.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
 
         if ($results->isEmpty()) {
             abort(404);
         }
 
         $firstResult = $results->first();
+        $this->markAsPrinted($results);
         $lab = $firstResult->testOrder->lab;
 
         // Convert images to Base64 for PDF
@@ -337,9 +382,11 @@ class TestResultController extends Controller
             }
         }
 
-        $results = $query->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
+        $results = $query->with(['testOrder.patient.hmo', 'testOrder.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
 
         if ($results->isEmpty()) abort(404);
+
+        $this->markAsPrinted($results);
 
         $lab = $results->first()->testOrder->lab;
         $lab->header_base64 = $this->imageToBase64($lab->header_image_path);
@@ -391,16 +438,25 @@ class TestResultController extends Controller
             'result_id' => 'required|integer'
         ]);
 
+        $orderNumber = $this->resolveOrderNumber($request->order_number);
         \App\Models\AuditLog::create([
             'user_id' => auth()->id(),
             'action' => 'printed_report',
             'table_name' => 'test_results',
             'record_id' => $request->result_id,
-            'new_values' => ['order_number' => $request->order_number],
+            'new_values' => ['order_number' => $orderNumber],
             'ip_address' => request()->ip(),
             'user_agent' => request()->userAgent(),
             'lab_id' => auth()->user()->lab_id
         ]);
+
+        $query = TestResult::whereHas('testOrder', function ($q) use ($orderNumber) {
+            $q->where('order_number', $orderNumber);
+        });
+        $results = $query->get();
+        if ($results->isNotEmpty()) {
+            $this->markAsPrinted($results);
+        }
 
         return response()->json(['message' => 'Print logged successfully']);
     }
@@ -408,8 +464,8 @@ class TestResultController extends Controller
     public function email(Request $request, string $orderNumber)
     {
         $this->authorize('orders.view');
+        $orderNumber = $this->resolveOrderNumber($orderNumber);
         $this->checkPaymentRestriction($orderNumber);
-        $orderNumber = str_replace('-', '/', $orderNumber);
         $request->validate([
             'email' => 'required|email',
         ]);
@@ -425,11 +481,13 @@ class TestResultController extends Controller
             }
         }
 
-        $results = $query->with(['testOrder.patient.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
+        $results = $query->with(['testOrder.patient.hmo', 'testOrder.hmo', 'testOrder.test.category', 'testOrder.test.parent', 'testOrder.test.subTests', 'verifiedBy', 'testOrder.lab', 'testOrder.hospital', 'testOrder.doctor'])->orderBy('test_order_id', 'asc')->get();
 
         if ($results->isEmpty()) {
             abort(404);
         }
+
+        $this->markAsPrinted($results);
 
         $lab = $results->first()->testOrder->lab;
         // Convert images to Base64 for PDF
@@ -502,6 +560,7 @@ class TestResultController extends Controller
             
             // Store file
             $path = $file->storeAs($directory, $filename, $disk);
+            \App\Services\FileEncryptionService::encryptStoredFile($path, $disk);
             $url = \Storage::disk($disk)->url($path);
             
             return response()->json(['location' => $url]);

@@ -42,11 +42,18 @@ interface TestResult {
     sensitivities?: any[];
     culture_isolates?: any[];
     created_at: string;
+    printed_at?: string | null;
     test_order: {
         id: number;
         order_number: string;
         ordered_at: string;
         sample_type?: string;
+        patient_type?: string;
+        hmo?: {
+            id: number;
+            name: string;
+            type?: string;
+        };
         patient: {
             id: number;
             patient_id: string;
@@ -101,7 +108,7 @@ interface TestResult {
     };
 }
 
-export default function Show({ auth, results, lab, order_number, hospitalBlocked }: PageProps<{ results: TestResult[]; lab?: Lab; order_number: string; hospitalBlocked?: boolean }>) {
+export default function Show({ auth, results, lab, order_number, hospitalBlocked, batchBalance, orderPatientType }: PageProps<{ results: TestResult[]; lab?: Lab; order_number: string; hospitalBlocked?: boolean; batchBalance?: number; orderPatientType?: string }>) {
     const [selectedTests, setSelectedTests] = useState<number[]>(results.map(r => r.id));
     const [showingSignatureModal, setShowingSignatureModal] = useState(false);
     const [allVerified, setAllVerified] = useState(results.every(r => r.verified_at));
@@ -113,21 +120,12 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
     const firstResult = results[0];
     const verifiedBy = firstResult.verified_by_user || firstResult.verifiedBy;
 
-    // Calculate unpaid balance for the order batch
-    const orderMap = new Map();
-    results.forEach(r => {
-        if (r.test_order) {
-            orderMap.set(r.test_order.id, r.test_order);
-        }
-    });
-    const uniqueOrders = Array.from(orderMap.values());
-    const totalPrice = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.price || '0'), 0);
-    const totalDiscount = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.discount || '0'), 0);
-    const totalPaid = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.amount_paid || '0'), 0);
-    const balanceDue = Math.max(0, (totalPrice - totalDiscount) - totalPaid);
-
-    const isWalkIn = firstResult.test_order?.patient?.patient_type === 'walk-in';
-    const isRestricted = (isWalkIn && balanceDue > 0.01) || hospitalBlocked;
+    const balanceDue = batchBalance || 0;
+    const isWalkIn = orderPatientType === 'walk-in';
+    
+    const isRestrictedByBalance = isWalkIn && balanceDue > 0.01;
+    const isRestrictedByHospital = hospitalBlocked;
+    const isRestricted = isRestrictedByBalance || isRestrictedByHospital;
 
     const canDownload = !isRestricted && (auth.user.role === 'admin' || auth.user.role === 'pathologist' || (auth.user as any).permissions?.includes('results.download'));
     const canPrint = !isRestricted && (auth.user.role === 'admin' || auth.user.role === 'pathologist' || (auth.user as any).permissions?.includes('results.print'));
@@ -319,7 +317,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
             <div className="py-12 bg-white min-h-screen print:py-0 print:m-0 print-content">
                 <div className="max-w-4xl mx-auto sm:px-6 lg:px-8 print:w-full print:max-w-none print:px-0">
 
-                    {isRestricted && (
+                    {isRestrictedByBalance && (
                         <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3 text-red-800 dark:text-red-400 print:hidden shadow-sm">
                             <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
                             <div>
@@ -332,10 +330,24 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         </div>
                     )}
 
+                    {isRestrictedByHospital && (
+                        <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3 text-red-800 dark:text-red-400 print:hidden shadow-sm">
+                            <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+                            <div>
+                                <h3 className="font-bold text-sm">Results Locked (Hospital Blocked)</h3>
+                                <p className="text-xs mt-1 font-semibold">
+                                    Access to these results is currently restricted by your lab administrator because the referring hospital is blocked.
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
                     {isRestricted && (
                         <div className="hidden print:block text-center text-red-600 font-bold p-8 border-2 border-red-500 rounded-lg">
                             <h2 className="text-xl">RESULTS LOCKED</h2>
-                            <p className="text-sm mt-2">Walk-in patient has an outstanding balance. Print/download disabled.</p>
+                            <p className="text-sm mt-2">
+                                {isRestrictedByHospital ? 'Hospital access is restricted.' : 'Walk-in patient has an outstanding balance. Print/download disabled.'}
+                            </p>
                         </div>
                     )}
 
@@ -466,12 +478,12 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                         <div><strong>Patient ID:</strong> <span className="font-mono">{firstResult.test_order?.patient?.patient_id}</span></div>
                                                         <div><strong>Gender / Age:</strong> {firstResult.test_order?.patient?.sex || 'N/A'} / {age}</div>
                                                         <div><strong>Phone:</strong> {firstResult.test_order?.patient?.phone || 'N/A'}</div>
-                                                        {firstResult.test_order?.patient?.patient_type === 'hmo' ? (
+                                                        {firstResult.test_order?.patient_type === 'hmo' ? (
                                                             <>
-                                                                <div><strong>HMO Name:</strong> {firstResult.test_order?.patient?.hmo?.name || 'N/A'}</div>
-                                                                <div><strong>HMO Type:</strong> <span className="uppercase">{firstResult.test_order?.patient?.hmo_type || 'N/A'}</span></div>
+                                                                <div><strong>HMO Name:</strong> {firstResult.test_order?.hmo?.name || 'N/A'}</div>
+                                                                <div><strong>HMO Type:</strong> <span className="uppercase">{firstResult.test_order?.hmo?.type || 'N/A'}</span></div>
                                                             </>
-                                                        ) : firstResult.test_order?.patient?.patient_type === 'referred' || firstResult.test_order?.hospital || firstResult.test_order?.doctor ? (
+                                                        ) : firstResult.test_order?.patient_type === 'referred' || firstResult.test_order?.hospital || firstResult.test_order?.doctor ? (
                                                             <>
                                                                 {firstResult.test_order?.hospital && <div><strong>Ref. Hospital:</strong> {firstResult.test_order.hospital.name}</div>}
                                                                 {firstResult.test_order?.doctor && <div><strong>Ref. Dr.:</strong> {firstResult.test_order.doctor.name}</div>}
@@ -486,7 +498,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                         <div><strong>Order Number:</strong> <span className="font-mono">{order_number}</span></div>
                                                         <div><strong>Sample Type:</strong> {firstResult.test_order?.sample_type || 'N/A'}</div>
                                                         <div><strong>Date Ordered:</strong> {formatDate(firstResult.test_order.ordered_at)}</div>
-                                                        <div><strong>Report Date:</strong> {formatDate(new Date())}</div>
+                                                        <div><strong>Report Date:</strong> {firstResult.printed_at ? formatDate(firstResult.printed_at) : formatDate(new Date())}</div>
                                                     </div>
                                                 </div>
                                             </div>

@@ -25,25 +25,28 @@ class PopulateSyncIds extends Command
     protected $description = 'Populates the sync_id column for all existing records across all business tables.';
 
     protected $tables = [
-        'users',
-        'patients',
-        'test_categories',
-        'tests',
-        'test_orders',
-        'test_results',
-        'audit_logs',
-        'appointments',
-        'specimens',
-        'payments',
         'labs',
         'departments',
-        'hospitals',
-        'doctors',
+        'test_categories',
         'patient_classifications',
         'hmos',
+        'hospitals',
+        'doctors',
+        'users',
+        'tests',
+        'patients',
         'test_hmo_prices',
         'test_hospital_prices',
-        'expenses'
+        'expenses',
+        'test_orders',
+        'appointments',
+        'patient_wallet_transactions',
+        'specimens',
+        'test_results',
+        'payments',
+        'culture_isolates',
+        'sensitivities',
+        'audit_logs'
     ];
 
     /**

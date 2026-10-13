@@ -17,7 +17,7 @@ class SubscriptionController extends Controller
     public function show()
     {
         return Inertia::render('Lab/Subscription', [
-            'lab' => auth()->user()->lab,
+            'lab' => auth()->user()?->lab ?? \App\Models\Lab::first(),
         ]);
     }
 
@@ -30,7 +30,7 @@ class SubscriptionController extends Controller
             'access_key' => 'required|string',
         ]);
 
-        $lab = auth()->user()->lab;
+        $lab = auth()->user()?->lab ?? \App\Models\Lab::first();
 
         if (!$lab) {
             return redirect()->back()->withErrors(['error' => 'You are not associated with any laboratory.']);

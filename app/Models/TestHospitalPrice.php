@@ -10,10 +10,11 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 use App\Traits\Auditable;
+use App\Traits\TamperEvident;
 
 class TestHospitalPrice extends Model
 {
-    use Syncable, SoftDeletes, Auditable;
+    use Syncable, SoftDeletes, Auditable, TamperEvident;
 
     use HasFactory, HasLab;
 

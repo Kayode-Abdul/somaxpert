@@ -30,10 +30,11 @@ import {
     Activity,
     CheckCircle2,
     Upload,
-    Printer
+    Printer,
+    Eye
 } from 'lucide-react';
 import { Editor } from '@tinymce/tinymce-react';
-import React, { useState, FormEvent, ChangeEvent } from 'react';
+import React, { useState, FormEvent, ChangeEvent, useEffect } from 'react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
@@ -116,6 +117,8 @@ interface TestOrder {
     test: Test;
     result?: TestResult;
     selected_subtests?: string[] | null;
+    patient_type?: string;
+    hospital?: Hospital | null;
 }
 
 interface Summary {
@@ -159,6 +162,19 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
         sensitivities: [] as any[],
         culture_isolates: [] as any[],
     });
+
+    const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const handleOnline = () => setIsOnline(true);
+        const handleOffline = () => setIsOnline(false);
+        window.addEventListener('online', handleOnline);
+        window.addEventListener('offline', handleOffline);
+        return () => {
+            window.removeEventListener('online', handleOnline);
+            window.removeEventListener('offline', handleOffline);
+        };
+    }, []);
 
     const [showPaymentModal, setShowPaymentModal] = useState(false);
     const paymentForm = useForm({
@@ -469,6 +485,9 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
     };
 
     const overallPaymentStatus = summary.paymentStatus;
+    const isHospitalPatient = orders[0]?.patient_type === 'referred' || !!orders[0]?.hospital;
+    const canPrintReceipt = !hospitalBlocked && (summary.balance <= 0.01 || isHospitalPatient || summary.totalPaid > 0);
+    const hasResults = orders.some(o => !!o.result);
 
     return (
         <AuthenticatedLayout
@@ -487,15 +506,33 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                             Back to Orders
                         </Link>
                         <div className="flex gap-2">
-                            {summary.balance <= 0.01 && !hospitalBlocked && (
-                                <a
-                                    href={route('test-orders.receipt-view', orderNumber)}
-                                    target="_blank"
-                                    className="inline-flex items-center px-4 py-2 bg-emerald-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-emerald-700 active:bg-emerald-900 focus:outline-none focus:border-emerald-900 focus:ring ring-emerald-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
+                            {hasResults && (
+                                <Link
+                                    href={route('test-results.show', orderNumber)}
+                                    className="inline-flex items-center px-4 py-2 bg-purple-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-purple-700 active:bg-purple-900 focus:outline-none focus:border-purple-900 focus:ring ring-purple-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
                                 >
-                                    <Printer className="h-4 w-4 mr-2" />
-                                    Print Receipt
-                                </a>
+                                    <Eye className="h-4 w-4 mr-2" />
+                                    View Lab Results
+                                </Link>
+                            )}
+                            {canPrintReceipt && (
+                                <>
+                                    <a
+                                        href={route('test-orders.receipt-view', orderNumber)}
+                                        target="_blank"
+                                        className="inline-flex items-center px-4 py-2 bg-emerald-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-emerald-700 active:bg-emerald-900 focus:outline-none focus:border-emerald-900 focus:ring ring-emerald-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
+                                    >
+                                        <Printer className="h-4 w-4 mr-2" />
+                                        Print Receipt
+                                    </a>
+                                    <a
+                                        href={route('test-orders.receipt', orderNumber)}
+                                        className="inline-flex items-center px-4 py-2 bg-emerald-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-emerald-700 active:bg-emerald-900 focus:outline-none focus:border-emerald-900 focus:ring ring-emerald-300 disabled:opacity-25 transition ease-in-out duration-150 shadow-sm"
+                                    >
+                                        <FileText className="h-4 w-4 mr-2" />
+                                        Download Receipt
+                                    </a>
+                                </>
                             )}
                             {!hospitalBlocked && (
                                 <a
@@ -598,10 +635,20 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                                 </div>
                                                 <div className="flex items-center gap-3">
                                                     <div className="text-right">
-                                                        <p className="text-sm font-bold text-gray-900 dark:text-gray-100">{currency}{parseFloat(order.price).toLocaleString()}
-                                                        </p>
-                                                        {parseFloat(order.discount) > 0 && (
-                                                            <p className="text-[10px] text-green-600">-{currency}{parseFloat(order.discount).toLocaleString()}</p>
+                                                        {parseFloat(order.discount || '0') > 0 ? (
+                                                            <>
+                                                                <p className="text-sm font-black text-gray-900 dark:text-gray-100">
+                                                                    {currency}{(parseFloat(order.price) - parseFloat(order.discount)).toLocaleString()}
+                                                                </p>
+                                                                <p className="text-[10px] text-gray-400">
+                                                                    <span className="line-through">{currency}{parseFloat(order.price).toLocaleString()}</span>
+                                                                    <span className="text-emerald-600 font-bold ml-1">(-{currency}{parseFloat(order.discount).toLocaleString()})</span>
+                                                                </p>
+                                                            </>
+                                                        ) : (
+                                                            <p className="text-sm font-bold text-gray-900 dark:text-gray-100">
+                                                                {currency}{parseFloat(order.price).toLocaleString()}
+                                                            </p>
                                                         )}
                                                     </div>
                                                     <select
@@ -806,17 +853,17 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                         <Tag className="h-4 w-4 mr-2 text-gray-400" />
                                         <span className="text-gray-500 mr-2">Type:</span>
                                         <span className="font-bold text-gray-900 dark:text-gray-100 uppercase">
-                                            {patient?.patient_type === 'hmo' ? 'HMO' : patient?.patient_type === 'referred' ? 'Doctor Referred' : 'Walk-in'}
+                                            {(orders[0]?.patient_type || patient?.patient_type) === 'hmo' ? 'HMO' : (orders[0]?.patient_type || patient?.patient_type) === 'referred' ? 'Doctor Referred' : 'Walk-in'}
                                         </span>
                                     </div>
-                                    {patient?.patient_type === 'hmo' && (
+                                    {(orders[0]?.patient_type || patient?.patient_type) === 'hmo' && (
                                         <div className="flex items-center text-sm">
                                             <Shield className="h-4 w-4 mr-2 text-gray-400" />
                                             <span className="text-gray-500 mr-2">HMO:</span>
                                             <span className="font-medium text-gray-900 dark:text-gray-100">{patient.hmo?.name}</span>
                                         </div>
                                     )}
-                                    {patient?.patient_type === 'referred' && (
+                                    {(orders[0]?.patient_type || patient?.patient_type) === 'referred' && (
                                         <>
                                             <div className="flex items-center text-sm">
                                                 <Building2 className="h-4 w-4 mr-2 text-gray-400" />
@@ -844,7 +891,6 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                 </div>
             </div>
 
-            {/* Modals for Result and Payment - (Reduced for brevity but should be restored) */}
             <Modal show={resultModalOrder !== null} onClose={closeResultModal} maxWidth="md">
                 <div className="p-6">
                     <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
@@ -1296,10 +1342,20 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                 required
                             >
                                 <option value="Cash">Cash</option>
-                                <option value="POS">POS/Bank Transfer</option>
-                                <option value="Online">Online Payment</option>
+                                <option value="Transfer">Bank Transfer</option>
+                                <option value="Card">Card / POS</option>
+                                <option value="Insurance">Insurance / HMO</option>
+                                {patient?.wallet_balance !== undefined && (
+                                    <option value="Wallet" disabled={!isOnline}>
+                                        Wallet (Bal: {currency}{parseFloat(patient.wallet_balance.toString()).toLocaleString()}) 
+                                        {!isOnline ? ' - Requires Internet' : ''}
+                                    </option>
+                                )}
                                 <option value="Cheque">Cheque</option>
                             </select>
+                            {!isOnline && paymentForm.data.payment_method === 'Wallet' && (
+                                <p className="text-red-500 text-xs mt-1">Wallet payments require an active internet connection to sync with the cloud.</p>
+                            )}
                             <InputError message={paymentForm.errors.payment_method} className="mt-2" />
                         </div>
                         <div className="flex justify-end gap-2">

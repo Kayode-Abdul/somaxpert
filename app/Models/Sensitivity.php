@@ -8,7 +8,7 @@ use App\Traits\Auditable;
 
 class Sensitivity extends Model
 {
-    use \App\Traits\HasLab, Auditable;
+    use \App\Traits\HasLab, Auditable, \App\Traits\Syncable;
 
     protected $fillable = [
         'name',

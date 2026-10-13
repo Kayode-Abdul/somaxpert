@@ -59,6 +59,12 @@ return [
             'throw' => false,
             'report' => false,
         ],
+        'public_html' => [
+            'driver' => 'local',
+            'root' => '/home/labcheck/somaxpert.com/storage',
+            'url' => env('APP_URL').'/storage',
+            'visibility' => 'public',
+        ],
 
     ],
 

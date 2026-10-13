@@ -73,7 +73,7 @@ trait HandlesImages
             if (empty($absPath)) continue;
             try {
                 if (@file_exists($absPath) && is_readable($absPath)) {
-                    $image = @file_get_contents($absPath);
+                    $image = \App\Services\FileEncryptionService::getDecryptedContents($absPath);
                     if ($image) {
                         return $this->encodeBuffer($image, $absPath);
                     }
@@ -100,7 +100,8 @@ trait HandlesImages
     private function getEncodedDataFromDisk($disk, $path)
     {
         try {
-            $image = Storage::disk($disk)->get($path);
+            $absPath = Storage::disk($disk)->path($path);
+            $image = \App\Services\FileEncryptionService::getDecryptedContents($absPath);
             if (!$image) return null;
             return $this->encodeBuffer($image, $path);
         } catch (\Exception $e) {

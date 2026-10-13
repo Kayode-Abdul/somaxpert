@@ -18,6 +18,11 @@ class LabSubscriptionMiddleware
         if ($user && !$user->is_super_admin) {
             $lab = $user->lab;
 
+            // In desktop/sqlite single-lab mode, fallback to first lab if user's lab relation wasn't matched
+            if (!$lab && (env('NATIVEPHP_RUNNING', false) || config('database.default') === 'sqlite')) {
+                $lab = \App\Models\Lab::first();
+            }
+
             if (!$lab || !$lab->is_active) {
                 if ($request->wantsJson()) {
                     return response()->json([

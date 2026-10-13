@@ -24,9 +24,13 @@ Route::middleware(['auth:sanctum', 'lab.subscription'])->name('api.')->group(fun
     });
 // Offline Desktop Sync Engine
 Route::prefix('sync')->group(function () {
-    Route::post('/push', [\App\Http\Controllers\Api\SyncController::class , 'push']);
-    Route::get('/pull', [\App\Http\Controllers\Api\SyncController::class , 'pull']);
     Route::post('/login', [\App\Http\Controllers\Api\SyncController::class , 'login']);
     Route::post('/activate', [\App\Http\Controllers\Api\SyncController::class , 'activate']);
-}
-);
+    
+    Route::middleware(['auth:sanctum'])->group(function () {
+        Route::post('/push', [\App\Http\Controllers\Api\SyncController::class , 'push']);
+        Route::get('/pull', [\App\Http\Controllers\Api\SyncController::class , 'pull']);
+        Route::post('/push-media', [\App\Http\Controllers\Api\SyncController::class , 'pushMedia']);
+        Route::get('/pull-media', [\App\Http\Controllers\Api\SyncController::class , 'pullMedia']);
+    });
+});

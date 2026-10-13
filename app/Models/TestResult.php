@@ -10,6 +10,8 @@ use Illuminate\Database\Eloquent\Model;
 use App\Traits\HasLab;
 use App\Traits\Auditable;
 
+use App\Casts\LabEncrypted;
+
 class TestResult extends Model
 {
     use Syncable, SoftDeletes;
@@ -30,14 +32,19 @@ class TestResult extends Model
         'notes',
         'lab_id',
         'culture_isolates',
+        'printed_at',
     ];
 
     protected $casts = [
         'is_abnormal' => 'boolean',
         'verified_at' => 'datetime',
+        'printed_at' => 'datetime',
         'subtest_results' => 'array',
         'sensitivities' => 'array',
         'culture_isolates' => 'array',
+        
+        'result_value' => LabEncrypted::class,
+        'notes' => LabEncrypted::class,
     ];
 
     public function testOrder()

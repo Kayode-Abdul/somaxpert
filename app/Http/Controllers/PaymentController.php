@@ -110,7 +110,8 @@ class PaymentController extends Controller
     {
         $this->authorize('billing.manage');
 
-        $query = Payment::join('test_orders', 'payments.test_order_id', '=', 'test_orders.id')
+        $query = Payment::where('payments.lab_id', auth()->user()->lab_id)
+            ->join('test_orders', 'payments.test_order_id', '=', 'test_orders.id')
             ->select(
                 'payments.payment_id', 
                 'payments.payment_date', 
@@ -146,14 +147,31 @@ class PaymentController extends Controller
             $query->whereBetween('payments.payment_date', [$request->start_date . ' 00:00:00', $request->end_date . ' 23:59:59']);
         }
 
-        $payments = $query->orderBy('created_at', 'desc')->paginate(15)->withQueryString();
+        $payments = $query->orderBy('created_at', 'desc')->orderBy('id', 'desc')->paginate(15)->withQueryString();
 
         $orderNumbers = $payments->pluck('order_number');
         $batchTests = TestOrder::with(['patient', 'test'])->whereIn('order_number', $orderNumbers)->get()->groupBy('order_number');
 
         $payments->getCollection()->transform(function ($payment) use ($batchTests) {
             $batch = $batchTests->get($payment->order_number, collect([]));
-            $payment->tests = $batch->map(fn($o) => $o->test);
+            $payment->tests = $batch->map(fn($o) => [
+                'id' => $o->test?->id,
+                'test_name' => $o->test?->test_name ?? 'Test',
+                'price' => (float) $o->price,
+                'discount' => (float) ($o->discount ?? 0),
+                'net_price' => max(0, (float) $o->price - (float) ($o->discount ?? 0)),
+                'amount_paid' => (float) $o->amount_paid,
+            ])->values();
+            $totalPrice = (float) $batch->sum('price');
+            $totalDiscount = (float) $batch->sum(fn($o) => (float) ($o->discount ?? 0));
+            $totalBilled = max(0, $totalPrice - $totalDiscount);
+            $totalPaid = (float) $batch->sum('amount_paid');
+
+            $payment->order_total_price = $totalPrice;
+            $payment->order_total_discount = $totalDiscount;
+            $payment->order_total_billed = $totalBilled;
+            $payment->order_total_paid = $totalPaid;
+            $payment->order_balance = max(0, $totalBilled - $totalPaid);
             $payment->patient = $batch->first()?->patient;
             return $payment;
         });
@@ -162,6 +180,28 @@ class PaymentController extends Controller
         $statsQuery = Payment::where('lab_id', auth()->user()->lab_id);
         $orderStatsQuery = TestOrder::where('lab_id', auth()->user()->lab_id);
 
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $statsQuery->where(function($q) use ($search) {
+                $q->where('payment_id', 'like', "%{$search}%")
+                  ->orWhereHas('testOrder', function ($q2) use ($search) {
+                      $q2->where('order_number', 'like', "%{$search}%")
+                         ->orWhereHas('patient', function ($q3) use ($search) {
+                             $q3->where('first_name', 'like', "%{$search}%")
+                                ->orWhere('last_name', 'like', "%{$search}%");
+                         });
+                  });
+            });
+
+            $orderStatsQuery->where(function($q) use ($search) {
+                $q->where('order_number', 'like', "%{$search}%")
+                  ->orWhereHas('patient', function ($q2) use ($search) {
+                      $q2->where('first_name', 'like', "%{$search}%")
+                         ->orWhere('last_name', 'like', "%{$search}%");
+                  });
+            });
+        }
+
         if ($request->filled('start_date') && $request->filled('end_date')) {
             $statsQuery->whereBetween('payment_date', [$request->start_date . ' 00:00:00', $request->end_date . ' 23:59:59']);
             $orderStatsQuery->whereBetween('ordered_at', [$request->start_date . ' 00:00:00', $request->end_date . ' 23:59:59']);
@@ -169,7 +209,7 @@ class PaymentController extends Controller
 
         $stats = [
             'total_collected' => (clone $statsQuery)->sum('amount_paid'),
-            'total_pending' => max(0, ((clone $orderStatsQuery)->sum(DB::raw('price - discount')) - (clone $orderStatsQuery)->sum('amount_paid'))),
+            'total_pending' => max(0, ((clone $orderStatsQuery)->sum(DB::raw('price - COALESCE(discount, 0)')) - (clone $orderStatsQuery)->sum('amount_paid'))),
             'completed_orders' => (clone $orderStatsQuery)->where('payment_status', 'paid')->count(),
             'partial_orders' => (clone $orderStatsQuery)->where('payment_status', 'partial')->count(),
         ];

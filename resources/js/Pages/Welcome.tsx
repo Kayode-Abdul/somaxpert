@@ -2,6 +2,7 @@ import { PageProps } from '@/types';
 import { Head, Link } from '@inertiajs/react';
 import { useState, useEffect } from 'react';
 import Dropdown from '@/Components/Dropdown';
+import Modal from '@/Components/Modal';
 import {
     Monitor,
     Printer,
@@ -17,7 +18,8 @@ import {
     Moon,
     X,
     Key,
-    User
+    User,
+    HelpCircle
 } from 'lucide-react';
 
 interface SetupItem {
@@ -35,6 +37,7 @@ interface SetupItem {
 export default function Welcome({ auth }: PageProps) {
     const user = auth.user;
     const [showStickyBanner, setShowStickyBanner] = useState(true);
+    const [selectedGuide, setSelectedGuide] = useState<'mac' | 'win' | null>(null);
 
     const [theme, setTheme] = useState(
         typeof window !== 'undefined' && localStorage.theme === 'dark' ? 'dark' : 'light'
@@ -61,94 +64,39 @@ export default function Welcome({ auth }: PageProps) {
     }, []);
 
     const setups: SetupItem[] = [
-        // {
-        //     id: 'desktop-win-x64-installer',
-        //     title: 'LIMS Desktop Client Installer (Windows)',
-        //     description: 'Standalone desktop setup installer for rapid clinical access on Windows. Supports hotkey label printing, offline specimen caching, and local scanner device interfacing.',
-        //     platform: 'Windows (x64)',
-        //     icon: Monitor,
-        //     size: '423 MB',
-        //     version: 'v1.0.0',
-        //     releaseDate: 'August 2026',
-        //     fileUrl: '/downloads/somaxpert-1.0.0-win.exe'
-        // },
         {
-            id: 'desktop-win-x64-zip',
-            title: 'LIMS Desktop Client Archive (Windows)',
-            description: 'Standalone desktop portable archive for rapid clinical access on Windows. No installation required. Supports hotkey label printing.',
+            id: 'desktop-win-x64-installer',
+            title: 'LIMS Desktop Client Installer (Windows)',
+            description: 'Standalone desktop setup installer for rapid clinical access on Windows. Supports hotkey label printing, offline specimen caching, and local scanner device interfacing.',
             platform: 'Windows (x64)',
             icon: Monitor,
-            size: '482 MB',
-            version: 'v1.0.0',
-            releaseDate: 'August 2026',
-            fileUrl: 'https://somaxpert.com/downloads/somaxpert-1.0.0-win.zip'
+            size: '185 MB',
+            version: 'v1.9.0',
+            releaseDate: 'October 2026',
+            fileUrl: '/downloads/somaxpert-1.9.0-win.exe'
         },
-        // {
-        //     id: 'desktop-mac-dmg',
-        //     title: 'LIMS Desktop Client (macOS DMG)',
-        //     description: 'Standalone desktop application image for macOS. Built for rapid clinical access, hotkey label printing, and local device interfacing.',
-        //     platform: 'macOS (Universal)',
-        //     icon: Monitor,
-        //     size: '728 MB',
-        //     version: 'v1.0.0',
-        //     releaseDate: 'August 2026',
-        //     fileUrl: '/downloads/somaxpert-1.0.0-mac.dmg'
-        // },
         {
-            id: 'desktop-mac-zip',
-            title: 'LIMS Desktop Client (macOS ZIP)',
-            description: 'Standalone desktop compressed app for macOS. Built for rapid clinical access, hotkey label printing, and local device interfacing.',
-            platform: 'macOS (Universal)',
+            id: 'desktop-mac-x64-dmg',
+            title: 'LIMS Desktop Client (macOS Intel)',
+            description: 'Standalone desktop application image for Mac (Intel chips). Built for rapid clinical access, hotkey label printing, and local device interfacing.',
+            platform: 'macOS (Intel)',
             icon: Monitor,
-            size: '678 MB',
-            version: 'v1.0.0',
-            releaseDate: 'August 2026',
-            fileUrl: 'https://somaxpert.com/downloads/somaxpert-1.0.0-mac.zip'
+            size: '141 MB',
+            version: 'v1.9.0',
+            releaseDate: 'September 2026',
+            fileUrl: '/downloads/somaxpert-1.9.0-mac.dmg'
         },
-        // {
-        //     id: 'barcode-driver',
-        //     title: 'Thermal Barcode Driver',
-        //     description: 'Essential driver setup for thermal label printers (Zebra, TSC, Xprinter). Allows automated print triggers directly when specimen collection is registered.',
-        //     platform: 'Windows (x86/x64)',
-        //     icon: Printer,
-        //     size: '14.2 MB',
-        //     version: 'v8.6.2',
-        //     releaseDate: 'May 2026',
-        //     fileUrl: '#'
-        // },
-        // {
-        //     id: 'receipt-driver',
-        //     title: 'Thermal Receipt Driver',
-        //     description: 'Printer driver for POS-80 thermal billing printers. Used to automatically print financial invoices, receipts, and payment logs at reception counters.',
-        //     platform: 'Windows / Linux',
-        //     icon: Printer,
-        //     size: '8.5 MB',
-        //     version: 'v3.1.0',
-        //     releaseDate: 'April 2026',
-        //     fileUrl: '#'
-        // },
-        // {
-        //     id: 'analyzer-service',
-        //     title: 'Clinical Analyzer Service',
-        //     description: 'Ecosystem middleware to interface local lab analyzers (Mindray, Sysmex, Cobas, etc.) via ASTM/HL7 serial protocols, uploading results directly to the cloud LIMS.',
-        //     platform: 'Windows Service (x64)',
-        //     icon: Cpu,
-        //     size: '34.1 MB',
-        //     version: 'v1.8.9',
-        //     releaseDate: 'June 2026',
-        //     fileUrl: '#'
-        // },
-        // {
-        //     id: 'mobile-app',
-        //     title: 'Phlebotomy Companion App',
-        //     description: 'Field app for dispatch riders and phlebotomists. Allows on-site patient registration, sample barcode scanning, and instant collection logs.',
-        //     platform: 'Android (APK)',
-        //     icon: Smartphone,
-        //     size: '22.0 MB',
-        //     version: 'v1.2.4',
-        //     releaseDate: 'July 2026',
-        //     fileUrl: '#'
-        // }
+        {
+            id: 'desktop-mac-arm64-dmg',
+            title: 'LIMS Desktop Client (macOS Silicon)',
+            description: 'Standalone desktop application image for Mac (M1/M2/M3 chips). Built for rapid clinical access, hotkey label printing, and local device interfacing.',
+            platform: 'macOS (ARM64)',
+            icon: Monitor,
+            size: '137 MB',
+            version: 'v1.9.0',
+            releaseDate: 'September 2026',
+            fileUrl: '/downloads/somaxpert-1.9.0-mac.dmg'
+        }
     ];
 
     return (
@@ -160,7 +108,7 @@ export default function Welcome({ auth }: PageProps) {
                 <nav className="sticky top-0 z-40 bg-white/80 dark:bg-gray-900/80 backdrop-blur-md border-b border-gray-200 dark:border-gray-800 transition-colors">
                     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                         <div className="flex h-16 justify-between items-center">
-                             <div className="flex items-center gap-3">
+                            <div className="flex items-center gap-3">
                                 <img src="/somaxpert-logo-lone.png" className="h-10 w-auto object-contain" alt="somaXpert Icon" />
                                 <span className="font-extrabold text-2xl tracking-wider text-gray-900 dark:text-white font-sans">
                                     soma<span className="text-[#3e8189] dark:text-[#51cbce] font-light"><strong>X</strong>pert</span>
@@ -203,7 +151,7 @@ export default function Welcome({ auth }: PageProps) {
                                                 </Link>
                                             )}
                                         </div>
-                                        
+
                                         {/* Mobile Dropdown */}
                                         <div className="sm:hidden flex items-center">
                                             <Dropdown>
@@ -326,19 +274,32 @@ export default function Welcome({ auth }: PageProps) {
                                             <span>{setup.releaseDate}</span>
                                         </div>
 
-                                        <a
-                                            href={setup.fileUrl}
-                                            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3e8189] hover:text-[#3e8189]/80 dark:text-[#51cbce] dark:hover:text-[#51cbce]/80 transition-colors"
-                                            onClick={(e) => {
-                                                if (setup.fileUrl === '#') {
+                                        <div className="flex items-center gap-4">
+                                            <button
+                                                onClick={(e) => {
                                                     e.preventDefault();
-                                                    alert(`${setup.title} setup file is being prepared and will start downloading shortly!`);
-                                                }
-                                            }}
-                                        >
-                                            <Download className="h-4 w-4 animate-bounce" />
-                                            Download
-                                        </a>
+                                                    setSelectedGuide(setup.platform.includes('macOS') ? 'mac' : 'win');
+                                                }}
+                                                className="inline-flex items-center gap-1 text-[11px] font-bold text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 transition-colors"
+                                            >
+                                                <HelpCircle className="h-3.5 w-3.5" />
+                                                Install Guide
+                                            </button>
+
+                                            <a
+                                                href={setup.fileUrl}
+                                                className="inline-flex items-center gap-1.5 text-xs font-bold text-white bg-gradient-to-r from-[#3e8189] to-[#51cbce] hover:opacity-90 transition-opacity px-3 py-1.5 rounded-lg shadow-sm"
+                                                onClick={(e) => {
+                                                    if (setup.fileUrl === '#') {
+                                                        e.preventDefault();
+                                                        alert(`${setup.title} setup file is being prepared and will start downloading shortly!`);
+                                                    }
+                                                }}
+                                            >
+                                                <Download className="h-4 w-4" />
+                                                Download
+                                            </a>
+                                        </div>
                                     </div>
                                 </div>
                             );
@@ -428,6 +389,81 @@ export default function Welcome({ auth }: PageProps) {
                         </div>
                     </div>
                 )}
+
+                {/* Installation Guide Modal */}
+                <Modal show={selectedGuide !== null} onClose={() => setSelectedGuide(null)} maxWidth="xl">
+                    <div className="p-6 relative dark:bg-gray-900">
+                        <button
+                            onClick={() => setSelectedGuide(null)}
+                            className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                        >
+                            <X className="h-5 w-5" />
+                        </button>
+
+                        <div className="flex items-center gap-3 mb-6">
+                            <div className="p-3 rounded-full bg-[#3e8189]/10 dark:bg-[#51cbce]/10 text-[#3e8189] dark:text-[#51cbce]">
+                                <Shield className="h-6 w-6" />
+                            </div>
+                            <div>
+                                <h2 className="text-xl font-black text-gray-900 dark:text-white">
+                                    {selectedGuide === 'mac' ? 'macOS' : 'Windows'} Installation Guide
+                                </h2>
+                                <p className="text-sm text-gray-500 dark:text-gray-400">
+                                    How to bypass security warnings
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="space-y-4 text-sm text-gray-600 dark:text-gray-300">
+                            {selectedGuide === 'mac' ? (
+                                <>
+                                    <p>Because somaXpert is distributed directly to partner labs and not via the Apple App Store, macOS Gatekeeper may display a warning saying the app is <strong>"damaged"</strong> or <strong>"cannot be verified"</strong>. This is a normal Apple security feature for unsigned apps.</p>
+
+                                    <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-100 dark:border-gray-700">
+                                        <h3 className="font-bold text-gray-900 dark:text-white mb-2">Step 1: Extract & Move</h3>
+                                        <ul className="list-decimal pl-4 space-y-1 text-gray-600 dark:text-gray-400">
+                                            <li>Open the downloaded <code>somaxpert-1.9.0-x64.dmg</code> or <code>arm64.dmg</code></li>
+                                            <li>Drag <strong>somaXpert.app</strong> into your Mac's Applications folder.</li>
+                                        </ul>
+                                    </div>
+
+                                    <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-100 dark:border-gray-700">
+                                        <h3 className="font-bold text-gray-900 dark:text-white mb-2">Step 2: Bypass "Damaged" Error</h3>
+                                        <p className="mb-2">Open the <strong>Terminal</strong> app on your Mac and run this exact command to remove the quarantine tag:</p>
+                                        <div className="bg-gray-900 text-green-400 p-3 rounded-lg font-mono text-xs overflow-x-auto select-all">
+                                            xattr -cr /Applications/somaXpert.app
+                                        </div>
+                                        <p className="mt-2 text-xs text-gray-500"><em>(If prompted, type your Mac password. It will be invisible as you type.)</em></p>
+                                    </div>
+                                    <p className="text-center font-bold text-gray-800 dark:text-gray-200 pt-2">You can now open somaXpert smoothly from Applications!</p>
+                                </>
+                            ) : (
+                                <>
+                                    <p>Because this app is distributed directly and not listed on the Microsoft Store, Windows Defender SmartScreen will show a blue warning screen preventing it from running.</p>
+
+                                    <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-100 dark:border-gray-700">
+                                        <h3 className="font-bold text-gray-900 dark:text-white mb-3">How to bypass the blue SmartScreen:</h3>
+                                        <ol className="list-decimal pl-4 space-y-2 text-gray-600 dark:text-gray-400">
+                                            <li>Run the <code>somaxpert-1.9.0-win.exe</code> installer.</li>
+                                            <li>When the blue "Windows protected your PC" screen appears, click the <strong>"More info"</strong> text link just beneath the warning.</li>
+                                            <li>A new button will appear at the bottom. Click <strong>"Run anyway"</strong>.</li>
+                                        </ol>
+                                    </div>
+                                    <p className="text-center font-bold text-gray-800 dark:text-gray-200 pt-2">The installer will now run, and a shortcut will be placed on your desktop!</p>
+                                </>
+                            )}
+                        </div>
+
+                        <div className="mt-8 flex justify-end">
+                            <button
+                                onClick={() => setSelectedGuide(null)}
+                                className="px-5 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-900 dark:text-white font-bold rounded-lg transition-colors"
+                            >
+                                Got it
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
             </div>
         </>
     );

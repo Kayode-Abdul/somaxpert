@@ -7,7 +7,7 @@ use App\Traits\HasLab;
 
 class PatientWalletTransaction extends Model
 {
-    use HasLab;
+    use HasLab, \App\Traits\Syncable;
 
     protected $fillable = [
         'patient_id',

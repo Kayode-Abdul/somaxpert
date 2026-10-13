@@ -2,14 +2,15 @@ import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
 import NavLink from '@/Components/NavLink';
 import ResponsiveNavLink from '@/Components/ResponsiveNavLink';
-import { Link, usePage } from '@inertiajs/react';
-import { PropsWithChildren, ReactNode, useEffect, useState } from 'react';
-import { Building2, ChevronDown, Moon, Sun } from 'lucide-react';
+import { Link, usePage, router } from '@inertiajs/react';
+import { PropsWithChildren, ReactNode, useEffect, useState, useRef } from 'react';
+import { Building2, ChevronDown, Moon, Sun, RefreshCw, Cloud, ArrowUp } from 'lucide-react';
 import Toast from '@/Components/Toast';
 import { PageProps, User } from '@/types';
 
 // Helper for permissions (User type needs to be able to handle permissions)
 const hasPermission = (user: any, permission: string) => {
+    if (!user) return false;
     if (user.is_super_admin) return true;
     if (['admin', 'lab_admin'].includes(user.role)) return true; // Keep admin defaults
     return user.permissions?.includes(permission);
@@ -19,8 +20,66 @@ export default function Authenticated({
     header,
     children,
 }: PropsWithChildren<{ header?: ReactNode }>) {
-    const { auth, flash } = usePage<PageProps>().props;
-    const user = auth.user;
+    const { auth, flash = {}, is_syncing, last_sync_time, is_native } = usePage<any>().props;
+    const isDesktopApp = Boolean(is_native) || (typeof window !== 'undefined' && /Electron|somaXpert/i.test(navigator.userAgent));
+    const user = auth?.user || {};
+    const [syncTriggering, setSyncTriggering] = useState(false);
+    const [currentSyncing, setCurrentSyncing] = useState(Boolean(is_syncing));
+    const [currentLastSync, setCurrentLastSync] = useState(last_sync_time);
+
+    useEffect(() => {
+        setCurrentSyncing(Boolean(is_syncing));
+    }, [is_syncing]);
+
+    useEffect(() => {
+        if (last_sync_time) {
+            setCurrentLastSync(last_sync_time);
+        }
+    }, [last_sync_time]);
+
+    const isSyncingActive = currentSyncing || syncTriggering;
+    const displayLastSync = currentLastSync || last_sync_time;
+
+    const triggerSync = () => {
+        if (!isDesktopApp || isSyncingActive) return;
+        setSyncTriggering(true);
+        setCurrentSyncing(true);
+        router.post(route('sync.trigger'), {}, {
+            preserveScroll: true,
+            onFinish: () => setSyncTriggering(false),
+        });
+    };
+
+    // Poll lightweight /sync/status endpoint only on Desktop Client
+    useEffect(() => {
+        if (!isDesktopApp) return;
+        let interval: NodeJS.Timeout;
+        if (currentSyncing) {
+            interval = setInterval(async () => {
+                try {
+                    const res = await fetch(route('sync.status'));
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (!data.is_syncing) {
+                            setCurrentSyncing(false);
+                            if (data.last_sync_time) {
+                                setCurrentLastSync(data.last_sync_time);
+                            }
+                            setToast({
+                                message: 'Sync completed! All laboratory records and files are up to date.',
+                                type: 'success',
+                            });
+                            // Reload page data once after sync finishes so new records appear
+                            router.reload({ preserveState: true } as any);
+                        }
+                    }
+                } catch (e) {
+                    // Ignore transient network errors during background status poll
+                }
+            }, 3000);
+        }
+        return () => clearInterval(interval);
+    }, [currentSyncing, isDesktopApp]);
 
     const [showingNavigationDropdown, setShowingNavigationDropdown] =
         useState(false);
@@ -34,6 +93,20 @@ export default function Authenticated({
         typeof window !== 'undefined' && localStorage.theme === 'dark' ? 'dark' : 'light'
     );
 
+    const [showScrollTop, setShowScrollTop] = useState(false);
+
+    useEffect(() => {
+        const handleScroll = () => {
+            setShowScrollTop(window.scrollY > 150);
+        };
+        window.addEventListener('scroll', handleScroll);
+        return () => window.removeEventListener('scroll', handleScroll);
+    }, []);
+
+    const scrollToTop = () => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
     const toggleTheme = () => {
         const newTheme = theme === 'dark' ? 'light' : 'dark';
         setTheme(newTheme);
@@ -46,6 +119,7 @@ export default function Authenticated({
     };
 
     useEffect(() => {
+        if (!flash) return;
         if (flash.success) {
             setToast({ message: flash.success, type: 'success' });
         } else if (flash.error) {
@@ -68,7 +142,27 @@ export default function Authenticated({
 
     return (
         <div className="min-h-screen bg-gray-100 dark:bg-gray-900">
-            <nav className="border-b border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800">
+            {isDesktopApp && isSyncingActive && (
+                <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-3 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-full shadow-[0_8px_30px_rgb(0,0,0,0.2)] border border-blue-400/30 print:hidden overflow-hidden">
+                    {/* Shimmer effect */}
+                    <div className="absolute inset-0 -translate-x-full animate-[shimmer_2s_infinite] bg-gradient-to-r from-transparent via-white/20 to-transparent" />
+                    
+                    <div className="relative flex items-center justify-center w-8 h-8 bg-white/20 rounded-full">
+                        <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                    </div>
+                    <div className="flex flex-col relative z-10">
+                        <span className="text-sm font-extrabold tracking-wide uppercase">Sync in Progress</span>
+                        <span className="text-[10px] font-medium text-blue-100">Downloading your lab data from the cloud...</span>
+                    </div>
+                </div>
+            )}
+            <style>{`
+                @keyframes shimmer {
+                    100% { transform: translateX(100%); }
+                }
+            `}</style>
+
+            <nav className="sticky top-0 z-40 border-b border-gray-100 bg-white/95 backdrop-blur-md dark:border-gray-700 dark:bg-gray-800/95 transition-all shadow-sm">
                 <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                     <div className="flex h-16 justify-between">
                         <div className="flex">
@@ -94,7 +188,7 @@ export default function Authenticated({
                                                 <div className="p-2 text-xs font-semibold text-gray-400 uppercase">
                                                     {user.labs.length > 0 ? 'Your Laboratories' : 'No Laboratories'}
                                                 </div>
-                                                {user.labs.map((lab) => (
+                                                {user.labs.map((lab: any) => (
                                                     <Dropdown.Link
                                                         key={lab.id}
                                                         href={route('lab.switch', lab.id)}
@@ -286,8 +380,37 @@ export default function Authenticated({
                             </div>
                         </div>
 
-                        <div className="hidden sm:ms-6 sm:flex sm:items-center">
-                            <div className="relative ms-3">
+                        <div className="hidden sm:ms-6 sm:flex sm:items-center gap-3">
+                            {/* Cloud Sync Button & Status - Desktop App Only */}
+                            {isDesktopApp && (
+                                <button
+                                    type="button"
+                                    onClick={triggerSync}
+                                    disabled={isSyncingActive}
+                                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+                                        isSyncingActive
+                                            ? 'bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-900/40 dark:text-blue-300 dark:border-blue-700 animate-pulse cursor-wait'
+                                            : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 dark:text-emerald-300 dark:border-emerald-800 shadow-xs'
+                                    }`}
+                                    title={
+                                        displayLastSync
+                                            ? `Last synced with cloud: ${displayLastSync}. Click to sync now.`
+                                            : 'Click to synchronize lab data with the cloud'
+                                    }
+                                >
+                                    <Cloud className={`w-3.5 h-3.5 ${isSyncingActive ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'}`} />
+                                    <span className="font-semibold">
+                                        {isSyncingActive
+                                            ? 'Syncing...'
+                                            : displayLastSync
+                                            ? `Synced ${new Date(displayLastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                                            : 'Cloud Sync'}
+                                    </span>
+                                    <RefreshCw className={`w-3 h-3 ${isSyncingActive ? 'animate-spin text-blue-600 dark:text-blue-400' : 'opacity-70 group-hover:opacity-100'}`} />
+                                </button>
+                            )}
+
+                            <div className="relative ms-1">
                                 <Dropdown>
                                     <Dropdown.Trigger>
                                         <span className="inline-flex rounded-md">
@@ -295,7 +418,7 @@ export default function Authenticated({
                                                 type="button"
                                                 className="inline-flex items-center rounded-md border border-transparent bg-white px-3 py-2 text-sm font-medium leading-4 text-gray-500 transition duration-150 ease-in-out hover:text-gray-700 focus:outline-none dark:bg-gray-800 dark:text-gray-400 dark:hover:text-gray-300"
                                             >
-                                                {user.first_name} {user.last_name}
+                                                {user.first_name || 'User'} {user.last_name || ''}
 
                                                 <svg
                                                     className="-me-0.5 ms-2 h-4 w-4"
@@ -450,13 +573,26 @@ export default function Authenticated({
                     </div>
 
                     <div className="border-t border-gray-200 pb-1 pt-4 dark:border-gray-600">
-                        <div className="px-4">
-                            <div className="text-base font-medium text-gray-800 dark:text-gray-200">
-                                {user.first_name} {user.last_name}
+                        <div className="px-4 flex items-center justify-between mb-3">
+                            <div>
+                                <div className="text-base font-medium text-gray-800 dark:text-gray-200">
+                                    {user.first_name || 'User'} {user.last_name || ''}
+                                </div>
+                                <div className="text-sm font-medium text-gray-500">
+                                    {user.email || ''}
+                                </div>
                             </div>
-                            <div className="text-sm font-medium text-gray-500">
-                                {user.email}
-                            </div>
+                            {isDesktopApp && (
+                                <button
+                                    type="button"
+                                    onClick={triggerSync}
+                                    disabled={isSyncingActive}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300 dark:border-emerald-800"
+                                >
+                                    <RefreshCw className={`w-3 h-3 ${isSyncingActive ? 'animate-spin' : ''}`} />
+                                    {isSyncingActive ? 'Syncing...' : 'Sync'}
+                                </button>
+                            )}
                         </div>
 
                         <div className="mt-3 space-y-1">
@@ -491,8 +627,17 @@ export default function Authenticated({
                 onClose={() => setToast({ ...toast, message: null })}
             />
 
-            {/* Floating Theme Toggle */}
-            <div className="fixed bottom-6 right-6 z-50 print:hidden">
+            {/* Floating Action Buttons */}
+            <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-3 print:hidden">
+                {showScrollTop && (
+                    <button
+                        onClick={scrollToTop}
+                        className="p-3 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded-full shadow-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 hover:shadow-xl hover:scale-110 transition-all focus:outline-none focus:ring-2 focus:ring-brand-500 dark:focus:ring-brand-400"
+                        title="Scroll to Top"
+                    >
+                        <ArrowUp className="h-6 w-6" />
+                    </button>
+                )}
                 <button
                     onClick={toggleTheme}
                     className="p-3 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 rounded-full shadow-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 hover:shadow-xl hover:scale-110 transition-all focus:outline-none focus:ring-2 focus:ring-brand-500 dark:focus:ring-brand-400"

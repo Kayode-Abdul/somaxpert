@@ -936,7 +936,7 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
                         <div className="lg:col-span-2">
                             <div className="bg-white dark:bg-gray-800 shadow-sm sm:rounded-lg overflow-hidden">
                                 <div className="p-6 border-b border-gray-200 dark:border-gray-700">
-                                    <form onSubmit={handleSearch} className="flex gap-4">
+                                    <form onSubmit={handleSearch} className="flex flex-col md:flex-row gap-4">
                                         <div className="relative flex-1">
                                             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                                 <Search className="h-5 w-5 text-gray-400" />

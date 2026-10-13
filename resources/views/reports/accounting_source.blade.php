@@ -129,19 +129,31 @@
             @endphp
             @foreach($orders as $order)
                 @php
-                    $billed = $order->price - $order->discount;
-                    $balance = $billed - $order->amount_paid;
+                    $gross = (float)$order->price;
+                    $discount = (float)($order->discount ?? 0);
+                    $billed = max(0, $gross - $discount);
+                    $balance = max(0, $billed - (float)$order->amount_paid);
                     $totalAmount += $billed;
-                    $totalPeriodPaid += $order->period_payments;
+                    $totalPeriodPaid += (float)($order->period_payments ?? 0);
                     $totalBalance += $balance;
                 @endphp
                 <tr>
                     <td>{{ \Carbon\Carbon::parse($order->ordered_at)->format('d/m/y') }}</td>
                     <td class="font-bold">{{ $order->order_number }}</td>
                     <td>{{ $order->patient->first_name }} {{ $order->patient->last_name }}</td>
-                    <td style="font-size: 8px;">{{ $order->test->test_name }}</td>
-                    <td class="text-right">{{ $currency }}{{ number_format($billed, 2) }}</td>
-                    <td class="text-right">{{ $currency }}{{ number_format($order->period_payments, 2) }}</td>
+                    <td style="font-size: 8px;">
+                        {{ $order->test->test_name }}
+                        @if($discount > 0)
+                            <div style="color: #16a34a; font-size: 7px;">Disc: -{{ $currency }}{{ number_format($discount, 2) }}</div>
+                        @endif
+                    </td>
+                    <td class="text-right">
+                        @if($discount > 0)
+                            <div style="text-decoration: line-through; color: #9ca3af; font-size: 8px;">{{ $currency }}{{ number_format($gross, 2) }}</div>
+                        @endif
+                        {{ $currency }}{{ number_format($billed, 2) }}
+                    </td>
+                    <td class="text-right">{{ $currency }}{{ number_format($order->period_payments ?? 0, 2) }}</td>
                     <td class="text-right font-bold" style="color: {{ $balance > 0 ? '#b91c1c' : '#059669' }}">
                         {{ $currency }}{{ number_format($balance, 2) }}
                     </td>

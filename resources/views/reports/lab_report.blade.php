@@ -249,11 +249,18 @@
                     $firstOrder = $results->first()->testOrder;
                     $patient = $firstOrder->patient;
                     if (empty($patient->date_of_birth)) {
-                        $ageString = 'N/A';
+                        $ageString = $patient->age ?? 'N/A';
                     } else {
-                        $dob = \Carbon\Carbon::parse($patient->date_of_birth);
-                        $now = now();
-                        $diff = $dob->diff($now);
+                        try {
+                            $dob = \Carbon\Carbon::parse($patient->date_of_birth);
+                            $now = now();
+                            $diff = $dob->diff($now);
+                        } catch (\Throwable $e) {
+                            $dob = null;
+                        }
+                        if (!$dob) {
+                            $ageString = $patient->age ?? 'N/A';
+                        } else {
                         $parts = [];
                         if ($diff->y > 0) {
                             $parts[] = $diff->y . ' Year' . ($diff->y > 1 ? 's' : '');
@@ -268,7 +275,8 @@
                         } else {
                             $parts[] = $diff->d . ' Day' . ($diff->d != 1 ? 's' : '');
                         }
-                        $ageString = implode(', ', $parts);
+                            $ageString = implode(', ', $parts);
+                        }
                     }
                     @endphp
                     <strong>Patient Name:</strong> {{ $patient->first_name }} {{ $patient->last_name }}<br>
@@ -289,7 +297,11 @@
                     <strong>Order Number:</strong> {{ $firstOrder->order_number }}<br>
                     <strong>Sample Type:</strong> {{ $firstOrder->sample_type ?? 'N/A' }}<br>
                     <strong>Date Ordered:</strong> {{ \Carbon\Carbon::parse($firstOrder->ordered_at)->format('d M Y, H:i') }}<br>
-                    <strong>Report Date:</strong> {{ now()->format('d M Y, H:i') }}
+                    @php
+                        $firstResult = $results->first();
+                        $reportDate = $firstResult && $firstResult->printed_at ? $firstResult->printed_at->format('d M Y, H:i') : now()->format('d M Y, H:i');
+                    @endphp
+                    <strong>Report Date:</strong> {{ $reportDate }}
                 </div>
             </div>
         </div>
@@ -322,7 +334,7 @@
                             {{ $result->testOrder->test->test_name }}
                         </td>
                         @endif
-                        <td class="{{ $result->is_abnormal ? 'abnormal' : '' }}" style="font-weight: bold; white-space: pre-wrap;">{{ $result->result_value }}</td>
+                        <td class="{{ $result->is_abnormal ? 'abnormal' : '' }}" style="font-weight: bold;">{!! nl2br(e($result->result_value)) !!}</td>
                         <td style="font-weight: bold; text-align: right;">
                             {{ $result->reference_range ?? '' }} {{ $result->units ?? '' }}
                         </td>
@@ -362,7 +374,7 @@
                         <td style="font-size: 10px; font-weight: bold; font-style: italic; color: #000; vertical-align: top;">
                             {{ $displaySubName }}
                         </td>
-                        <td style="font-size: 10px; font-weight: bold; color: #000; vertical-align: top; white-space: pre-wrap; text-align: left;" class="{{ ($sub['is_abnormal'] ?? false) ? 'abnormal' : '' }}">{{ $sub['value'] ?? '' }}</td>
+                        <td style="font-size: 10px; font-weight: bold; color: #000; vertical-align: top; text-align: left;" class="{{ ($sub['is_abnormal'] ?? false) ? 'abnormal' : '' }}">{!! nl2br(e($sub['value'] ?? '')) !!}</td>
                         <td style="font-size: 10px; font-weight: bold; color: #000; text-align: right;">
                             {{ $sub['reference_range'] ?? $sub['reference_value'] ?? '' }} {{ $sub['units'] ?? '' }}
                         </td>
@@ -382,8 +394,8 @@
                         @foreach($sub['child_results'] as $child)
                             <tr>
                                 <td></td>
-                                <td style="font-size: 10px; font-weight: bold; color: #000; vertical-align: top; white-space: pre-wrap; text-align: left;" class="{{ ($child['is_abnormal'] ?? false) ? 'abnormal' : '' }}">
-                                    {{ $child['value'] ?? '' }}
+                                <td style="font-size: 10px; font-weight: bold; color: #000; vertical-align: top; text-align: left;" class="{{ ($child['is_abnormal'] ?? false) ? 'abnormal' : '' }}">
+                                    {!! nl2br(e($child['value'] ?? '')) !!}
                                 </td>
                                 <td style="font-size: 10px; font-weight: bold; color: #000; text-align: right;">
                                     {{ $child['reference_range'] ?? $child['reference_value'] ?? '' }} {{ $child['units'] ?? '' }}
@@ -409,7 +421,7 @@
                     @if(count($cultureIsolatesList) > 0)
                     <tr>
                         <td style="font-weight: bold; font-style: italic; text-transform: uppercase; font-size: 10px; vertical-align: top; padding-top: 4px;">Culture Isolate</td>
-                        <td style="font-weight: bold; font-style: italic; font-size: 10px; white-space: pre-wrap; text-align: left; word-break: break-word; vertical-align: top; padding-top: 4px;">
+                        <td style="font-weight: bold; font-style: italic; font-size: 10px; text-align: left; word-break: break-word; vertical-align: top; padding-top: 4px;">
                             @foreach($cultureIsolatesList as $index => $ci)
                                 <div>{{ $ci['label'] }}{{ $ci['parasite'] ? ' (' . $ci['parasite'] . ')' : '' }}</div>
                             @endforeach

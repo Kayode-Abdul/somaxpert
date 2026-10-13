@@ -33,5 +33,17 @@ trait Syncable
                 $model->last_modified_at = $model->freshTimestamp();
             }
         });
+
+        static::deleted(function ($model) {
+            // For soft deletes, the updating event is bypassed. We need to manually mark it as unsynced
+            // so the sync engine knows to push the deletion to the live server.
+            if (method_exists($model, 'trashed') && $model->trashed()) {
+                $model->newQuery()->where($model->getKeyName(), $model->getKey())
+                    ->update([
+                        'is_synced' => false,
+                        'last_modified_at' => $model->freshTimestamp()
+                    ]);
+            }
+        });
     }
 }

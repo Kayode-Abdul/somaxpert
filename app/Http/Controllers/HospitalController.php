@@ -83,12 +83,13 @@ class HospitalController extends Controller
         }
 
         $stats = $query->selectRaw('COUNT(DISTINCT order_number) as total_orders')
-            ->selectRaw('SUM(price) as total_billed')
-            ->selectRaw('SUM(discount) as total_discount')
+            ->selectRaw('SUM(price) as gross_billed')
+            ->selectRaw('SUM(COALESCE(discount, 0)) as total_discount')
+            ->selectRaw('SUM(price - COALESCE(discount, 0)) as total_billed')
             ->selectRaw('SUM(amount_paid) as total_paid')
             ->first();
 
-        $stats->outstanding = ($stats->total_billed - $stats->total_discount) - $stats->total_paid;
+        $stats->outstanding = max(0, ((float)($stats->total_billed ?? 0)) - (float)($stats->total_paid ?? 0));
 
         // Get detailed transactions (grouped by order)
         $txQuery = \App\Models\TestOrder::with(['patient', 'doctor'])
@@ -101,7 +102,7 @@ class HospitalController extends Controller
 
         $transactions = $txQuery->select('order_number', 'patient_id', 'doctor_id', 'ordered_at')
             ->selectRaw('SUM(price) as total_price')
-            ->selectRaw('SUM(discount) as total_discount')
+            ->selectRaw('SUM(COALESCE(discount, 0)) as total_discount')
             ->selectRaw('SUM(amount_paid) as total_paid')
             ->groupBy('order_number', 'patient_id', 'doctor_id', 'ordered_at')
             ->latest('ordered_at')
@@ -115,9 +116,16 @@ class HospitalController extends Controller
             $tx->tests = $allTests->where('order_number', $tx->order_number)->map(function ($t) {
                 return [
                     'name' => $t->test->test_name ?? 'Unknown',
-                    'price' => $t->price,
+                    'price' => (float)$t->price,
+                    'discount' => (float)($t->discount ?? 0),
+                    'net_price' => max(0, (float)$t->price - (float)($t->discount ?? 0)),
                 ];
             })->values();
+            $gross = (float)($tx->total_price ?? 0);
+            $disc = (float)($tx->total_discount ?? 0);
+            $paid = (float)($tx->total_paid ?? 0);
+            $tx->net_price = max(0, $gross - $disc);
+            $tx->balance = max(0, ($gross - $disc) - $paid);
             return $tx;
         });
 
@@ -141,5 +149,92 @@ class HospitalController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'Hospital result access ' . ($hospital->receipt_blocked ? 'blocked' : 'unblocked') . ' successfully.');
+    }
+
+    public function getDetails(Request $request, Hospital $hospital)
+    {
+        $this->authorize('referrals.manage');
+
+        // Total Outstanding
+        $statsQuery = \App\Models\TestOrder::where('hospital_id', $hospital->id);
+        
+        if ($request->filled('doctor_id')) {
+            $statsQuery->where('doctor_id', $request->doctor_id);
+        }
+        if ($request->filled('start_date')) {
+            $statsQuery->whereDate('ordered_at', '>=', $request->start_date);
+        }
+        if ($request->filled('end_date')) {
+            $statsQuery->whereDate('ordered_at', '<=', $request->end_date);
+        }
+
+        $stats = $statsQuery->selectRaw('SUM(price - COALESCE(discount, 0)) as total_billed')
+            ->selectRaw('SUM(amount_paid) as total_paid')
+            ->first();
+
+        $outstanding = max(0, ($stats->total_billed ?? 0) - ($stats->total_paid ?? 0));
+
+        // Doctors
+        $doctors = $hospital->doctors()->select('id', 'name')->get();
+
+        // Tests done under this hospital, ordered by date, grouped by order_number
+        $query = \App\Models\TestOrder::with(['patient', 'test', 'doctor'])
+            ->where('hospital_id', $hospital->id)
+            ->orderBy('ordered_at', 'desc');
+            
+        if ($request->filled('doctor_id')) {
+            $query->where('doctor_id', $request->doctor_id);
+        }
+        if ($request->filled('start_date')) {
+            $query->whereDate('ordered_at', '>=', $request->start_date);
+        }
+        if ($request->filled('end_date')) {
+            $query->whereDate('ordered_at', '<=', $request->end_date);
+        }
+
+        $allOrders = $query->get();
+        
+        // Group by order number to bundle subtests in the same invoice together
+        $groupedOrders = [];
+        foreach ($allOrders as $order) {
+            $key = $order->order_number;
+            if (!isset($groupedOrders[$key])) {
+                $groupedOrders[$key] = [
+                    'order_number' => $order->order_number,
+                    'patient_name' => $order->patient ? ($order->patient->first_name . ' ' . $order->patient->last_name) : 'Unknown',
+                    'doctor_name' => $order->doctor ? $order->doctor->name : 'No Doctor',
+                    'doctor_id' => $order->doctor_id,
+                    'ordered_at' => $order->ordered_at,
+                    'total_price' => 0,
+                    'total_discount' => 0,
+                    'total_paid' => 0,
+                    'tests' => [],
+                ];
+            }
+            
+            $groupedOrders[$key]['total_price'] += (float)$order->price;
+            $groupedOrders[$key]['total_discount'] += (float)($order->discount ?? 0);
+            $groupedOrders[$key]['total_paid'] += (float)$order->amount_paid;
+            
+            if ($order->test) {
+                $groupedOrders[$key]['tests'][] = [
+                    'name' => $order->test->test_name,
+                    'price' => (float)$order->price,
+                    'discount' => (float)($order->discount ?? 0),
+                    'net_price' => max(0, (float)$order->price - (float)($order->discount ?? 0)),
+                    'status' => $order->payment_status,
+                ];
+            }
+        }
+
+        return response()->json([
+            'stats' => [
+                'total_billed' => $stats->total_billed ?? 0,
+                'total_paid' => $stats->total_paid ?? 0,
+                'outstanding' => $outstanding
+            ],
+            'doctors' => $doctors,
+            'transactions' => array_values($groupedOrders)
+        ]);
     }
 }

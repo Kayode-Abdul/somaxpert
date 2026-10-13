@@ -71,6 +71,7 @@ class LabSettingsController extends Controller
                 Storage::disk('public')->delete($lab->header_image_path);
             }
             $path = $request->file('header_image')->store("lab/{$lab->slug}/headers", 'public');
+            \App\Services\FileEncryptionService::encryptStoredFile($path, 'public');
             $updateData['header_image_path'] = $path;
         }
 
@@ -79,6 +80,7 @@ class LabSettingsController extends Controller
                 Storage::disk('public')->delete($lab->footer_image_path);
             }
             $path = $request->file('footer_image')->store("lab/{$lab->slug}/footers", 'public');
+            \App\Services\FileEncryptionService::encryptStoredFile($path, 'public');
             $updateData['footer_image_path'] = $path;
         }
 

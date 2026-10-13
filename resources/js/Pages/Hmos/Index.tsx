@@ -5,8 +5,10 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
-import { Search, Edit, Trash2, ShieldCheck, Plus } from 'lucide-react';
+import { Search, Edit, Trash2, ShieldCheck, Plus, Receipt } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
+import Pagination from '@/Components/Pagination';
+import EntityAccountDashboard from '@/Components/EntityAccountDashboard';
 
 interface Hmo {
     id: number;
@@ -23,6 +25,7 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
 
     const [isEditing, setIsEditing] = useState(false);
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
+    const [accountModalEntity, setAccountModalEntity] = useState<Hmo | null>(null);
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
@@ -40,7 +43,8 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
         }
     };
 
-    const handleEdit = (hmo: Hmo) => {
+    const handleEdit = (e: React.MouseEvent, hmo: Hmo) => {
+        e.stopPropagation();
         setIsEditing(true);
         clearErrors();
         setData({
@@ -55,7 +59,8 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
         router.get(route('hmos.index'), { search: searchTerm }, { preserveState: true });
     };
 
-    const handleDelete = (hmo: Hmo) => {
+    const handleDelete = (e: React.MouseEvent, hmo: Hmo) => {
+        e.stopPropagation();
         if (confirm(`Are you sure you want to delete the HMO "${hmo.name}"?`)) {
             router.delete(route('hmos.destroy', hmo.id));
         }
@@ -142,6 +147,7 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
                                         </div>
                                         <PrimaryButton type="submit">Search</PrimaryButton>
                                     </form>
+                                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400 italic">Tip: Click on an HMO row to view its financial account and tests.</p>
                                 </div>
 
                                 <div className="overflow-x-auto">
@@ -155,13 +161,17 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
                                         </thead>
                                         <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
                                             {hmos.data.map((hmo) => (
-                                                <tr key={hmo.id} className={`hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${data.id === hmo.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : ''}`}>
+                                                <tr 
+                                                    key={hmo.id} 
+                                                    onClick={() => setAccountModalEntity(hmo)}
+                                                    className={`hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors cursor-pointer group ${data.id === hmo.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : ''}`}
+                                                >
                                                     <td className="px-6 py-4 whitespace-nowrap">
                                                         <div className="flex items-center">
-                                                            <div className="h-8 w-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center mr-3">
+                                                            <div className="h-8 w-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center mr-3 group-hover:bg-indigo-200 transition-colors">
                                                                 <ShieldCheck className="h-5 w-5 text-indigo-500" />
                                                             </div>
-                                                            <div className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                                                            <div className="text-sm font-medium text-gray-900 dark:text-gray-100 group-hover:text-indigo-600 transition-colors">
                                                                 {hmo.name}
                                                             </div>
                                                         </div>
@@ -173,10 +183,17 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                                         <div className="flex space-x-3">
-                                                            <button onClick={() => handleEdit(hmo)} className="text-indigo-600 hover:text-indigo-900 dark:hover:text-indigo-400">
+                                                            <button 
+                                                                onClick={(e) => { e.stopPropagation(); setAccountModalEntity(hmo); }} 
+                                                                className="text-emerald-600 hover:text-emerald-900 dark:hover:text-emerald-400 flex items-center" 
+                                                                title="Financial Account"
+                                                            >
+                                                                <Receipt className="h-5 w-5" />
+                                                            </button>
+                                                            <button onClick={(e) => handleEdit(e, hmo)} className="text-indigo-600 hover:text-indigo-900 dark:hover:text-indigo-400">
                                                                 <Edit className="h-5 w-5" />
                                                             </button>
-                                                            <button onClick={() => handleDelete(hmo)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400">
+                                                            <button onClick={(e) => handleDelete(e, hmo)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400">
                                                                 <Trash2 className="h-5 w-5" />
                                                             </button>
                                                         </div>
@@ -185,7 +202,7 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
                                             ))}
                                             {hmos.data.length === 0 && (
                                                 <tr>
-                                                    <td colSpan={2} className="px-6 py-10 text-center text-gray-500 dark:text-gray-400">
+                                                    <td colSpan={3} className="px-6 py-10 text-center text-gray-500 dark:text-gray-400">
                                                         No HMOs found.
                                                     </td>
                                                 </tr>
@@ -199,6 +216,15 @@ export default function Index({ auth, hmos, filters }: PageProps<{ hmos: { data:
                     </div>
                 </div>
             </div>
+
+            <EntityAccountDashboard
+                show={!!accountModalEntity}
+                onClose={() => setAccountModalEntity(null)}
+                entityId={accountModalEntity?.id || null}
+                entityType="hmo"
+                entityName={accountModalEntity?.name || ''}
+                currency={auth?.user?.lab?.currency || '₦'}
+            />
         </AuthenticatedLayout>
     );
 }

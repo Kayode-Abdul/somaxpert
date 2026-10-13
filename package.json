@@ -1,7 +1,7 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
     "name": "somaxpert",
-    "version": "1.0.0",
+    "version": "1.9.0",
     "description": "somaXpert LIMS Desktop Client",
     "author": "somaXpert",
     "private": true,
@@ -25,7 +25,7 @@
         "autoprefixer": "^10.4.12",
         "axios": "^1.11.0",
         "concurrently": "^9.0.1",
-        "electron": "^43.2.0",
+        "electron": "^43.7.9",
         "electron-builder": "^26.15.3",
         "laravel-vite-plugin": "^2.0.0",
         "postcss": "^8.4.31",
@@ -37,10 +37,12 @@
     },
     "dependencies": {
         "@tinymce/tinymce-react": "^6.3.0",
+        "electron-updater": "^6.8.9",
         "lucide-react": "^0.562.0",
         "react-barcode": "^1.6.1"
     },
     "build": {
+        "compression": "normal",
         "directories": {
             "output": "dist"
         },
@@ -58,6 +60,9 @@
             "bootstrap/**/*",
             "config/**/*",
             "database/**/*",
+            "!database/**/*.sqlite",
+            "!database/**/*.sqlite-shm",
+            "!database/**/*.sqlite-wal",
             "public/**/*",
             "!public/downloads/**/*",
             "!public/hot",
@@ -66,26 +71,54 @@
             "storage/**/*",
             "vendor/**/*",
             "!vendor/nativephp/electron/resources/js/node_modules/**/*",
+            "!vendor/nativephp/electron/resources/js/resources/**/*",
+            "!vendor/nativephp/electron/resources/js/dist/**/*",
             ".env",
             "composer.json",
             "composer.lock"
         ],
         "asarUnpack": [
-            "vendor/nativephp/electron/resources/js/resources/php/**/*"
+            "vendor/nativephp/php-bin/bin/**/*"
         ],
         "mac": {
             "category": "public.app-category.medical",
             "icon": "build/icon.icns",
+            "artifactName": "somaxpert-${version}-${os}-${arch}.${ext}",
             "target": [
-                "zip"
+                {
+                    "target": "dmg",
+                    "arch": [
+                        "x64",
+                        "arm64"
+                    ]
+                }
+            ],
+            "files": [
+                "**/*",
+                "!public/hot",
+                "!vendor/nativephp/php-bin/bin/win/**/*",
+                "!vendor/nativephp/php-bin/bin/linux/**/*"
             ]
         },
         "win": {
             "icon": "build/icon.ico",
             "target": [
-                "nsis",
-                "zip"
+                "nsis"
+            ],
+            "files": [
+                "**/*",
+                "!public/hot",
+                "!vendor/nativephp/php-bin/bin/mac/**/*",
+                "!vendor/nativephp/php-bin/bin/linux/**/*"
             ]
-        }
+        },
+        "publish": [
+            {
+                "provider": "github",
+                "owner": "Kayode-Abdul",
+                "repo": "lims-dashboard",
+                "releaseType": "release"
+            }
+        ]
     }
 }

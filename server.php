@@ -15,6 +15,32 @@ $uri = urldecode(
 // built-in PHP web server. This provides a convenient way to test a Laravel
 // application without having installed a "real" web server software here.
 if ($uri !== '/' && file_exists(__DIR__.'/public'.$uri)) {
+    // PHP built-in server on Windows notoriously returns incorrect MIME types
+    // if the OS registry is altered. We manually handle static assets to fix blank screens.
+    $path = __DIR__.'/public'.$uri;
+    $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+    
+    $mimes = [
+        'css' => 'text/css',
+        'js'  => 'application/javascript',
+        'mjs' => 'application/javascript',
+        'svg' => 'image/svg+xml',
+        'woff' => 'font/woff',
+        'woff2' => 'font/woff2',
+        'png' => 'image/png',
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'gif' => 'image/gif',
+        'ico' => 'image/x-icon',
+        'json' => 'application/json',
+    ];
+
+    if (isset($mimes[$extension])) {
+        header('Content-Type: ' . $mimes[$extension]);
+        readfile($path);
+        exit;
+    }
+
     return false;
 }
 

@@ -29,6 +29,12 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
+        $isNative = (bool)(
+            getenv('NATIVEPHP_RUNNING') === 'true'
+            || env('NATIVEPHP_RUNNING', false)
+            || (isset($_SERVER['HTTP_USER_AGENT']) && (strpos($_SERVER['HTTP_USER_AGENT'], 'Electron') !== false || strpos($_SERVER['HTTP_USER_AGENT'], 'somaXpert') !== false))
+        );
+
         return [
             ...parent::share($request),
             'auth' => [
@@ -41,6 +47,16 @@ class HandleInertiaRequests extends Middleware
                 'message' => $request->session()->get('message'),
                 'status' => $request->session()->get('status'),
             ],
+            'is_native' => $isNative,
+            'is_syncing' => $isNative ? (bool)\Illuminate\Support\Facades\Cache::get('is_syncing', false) : false,
+            'last_sync_time' => $isNative ? (function () {
+                $file = storage_path('last_sync_time.txt');
+                if (file_exists($file)) {
+                    $ts = trim(@file_get_contents($file));
+                    return $ts ?: null;
+                }
+                return null;
+            })() : null,
         ];
     }
 }

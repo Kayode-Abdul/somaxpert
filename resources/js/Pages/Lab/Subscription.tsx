@@ -18,7 +18,7 @@ interface Lab {
     expires_at: string | null;
 }
 
-export default function Subscription({ auth, lab }: PageProps<{ lab: Lab }>) {
+export default function Subscription({ auth, lab }: PageProps<{ lab?: Lab | null }>) {
     const { data, setData, post, processing, recentlySuccessful } = useForm({
         payment_method: 'cash',
     });
@@ -29,9 +29,9 @@ export default function Subscription({ auth, lab }: PageProps<{ lab: Lab }>) {
         // post(route('subscription.request-verification'));
     };
 
-    const isPending = lab.subscription_status === 'pending';
-    const isActive = lab.is_active && lab.subscription_status === 'active';
-    const isExpired = !lab.is_active && lab.expires_at;
+    const isPending = lab?.subscription_status === 'pending';
+    const isActive = Boolean(lab?.is_active && lab?.subscription_status === 'active');
+    const isExpired = Boolean(!lab?.is_active && lab?.expires_at);
 
     return (
         <AuthenticatedLayout
@@ -51,11 +51,11 @@ export default function Subscription({ auth, lab }: PageProps<{ lab: Lab }>) {
                                     </div>
                                     <div>
                                         <h3 className="text-2xl font-bold text-gray-900 dark:text-gray-100 uppercase tracking-tight">
-                                            {lab.name}
+                                            {lab?.name || 'Laboratory Profile'}
                                         </h3>
                                         <p className="text-gray-500 dark:text-gray-400">
                                             Status: <span className={`font-semibold ${isActive ? 'text-emerald-500' : 'text-amber-500'}`}>
-                                                {isActive ? 'Active' : (isPending ? 'Pending Verification' : 'Expired')}
+                                                {isActive ? 'Active' : (isPending ? 'Pending Verification' : (lab ? 'Expired' : 'Pending Setup'))}
                                             </span>
                                         </p>
                                     </div>
@@ -66,7 +66,7 @@ export default function Subscription({ auth, lab }: PageProps<{ lab: Lab }>) {
                                         <span>Expiry Date</span>
                                     </div>
                                     <p className="text-xl font-bold text-gray-900 dark:text-gray-100">
-                                        {lab.expires_at ? formatDate(lab.expires_at) : 'No Active Plan'}
+                                        {lab?.expires_at ? formatDate(lab.expires_at) : 'No Active Plan'}
                                     </p>
                                 </div>
                             </div>

@@ -80,6 +80,8 @@ interface GroupedResult {
     is_abnormal: boolean;
     created_at: string;
     hospitalBlocked?: boolean;
+    batchBalance?: number;
+    orderPatientType?: string;
 }
 
 interface PaginatedResults {
@@ -101,21 +103,10 @@ export default function Index({ auth, results, filters }: PageProps<{
     const checkIsRestricted = (group: GroupedResult) => {
         if (group.hospitalBlocked) return true;
         
-        const isWalkIn = group.patient?.patient_type === 'walk-in' || group.results[0]?.test_order?.patient?.patient_type === 'walk-in';
+        const isWalkIn = group.orderPatientType === 'walk-in';
         if (!isWalkIn) return false;
 
-        const orderMap = new Map();
-        group.results.forEach((r: any) => {
-            if (r.test_order) {
-                orderMap.set(r.test_order.id, r.test_order);
-            }
-        });
-        const uniqueOrders = Array.from(orderMap.values());
-        const totalPrice = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.price || '0'), 0);
-        const totalDiscount = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.discount || '0'), 0);
-        const totalPaid = uniqueOrders.reduce((sum, o) => sum + parseFloat(o.amount_paid || '0'), 0);
-        const balanceDue = Math.max(0, (totalPrice - totalDiscount) - totalPaid);
-
+        const balanceDue = group.batchBalance || 0;
         return balanceDue > 0.01;
     };
 
@@ -131,13 +122,13 @@ export default function Index({ auth, results, filters }: PageProps<{
     };
 
     const handleDownloadPdf = (orderNumber: string) => {
-        window.open(route('test-results.pdf', orderNumber.replace('/', '-')));
+        window.open(route('test-results.pdf', orderNumber));
     };
 
     const handleWhatsAppShare = async (group: GroupedResult) => {
         const orderSuffix = group.order_number.replace(/\//g, '-');
         const fileName = `LabReport_${orderSuffix}.pdf`;
-        const pdfUrl = route('test-results.pdf', orderSuffix);
+        const pdfUrl = route('test-results.pdf', group.order_number);
 
         try {
             // Try to share as a file if supported (Mobile)
@@ -164,7 +155,7 @@ export default function Index({ auth, results, filters }: PageProps<{
 
         try {
             // Fetch a zipped version for desktop to trigger easier download
-            const zipResponse = await axios.get(route('test-results.zip', orderSuffix));
+            const zipResponse = await axios.get(route('test-results.zip', group.order_number));
             if (zipResponse.data.url) {
                 finalPdfUrl = zipResponse.data.url;
             }
@@ -197,7 +188,7 @@ export default function Index({ auth, results, filters }: PageProps<{
         e.preventDefault();
         if (!sharingResult) return;
 
-        post(route('test-results.email', sharingResult.order_number.replace('/', '-')), {
+        post(route('test-results.email', sharingResult.order_number), {
             onSuccess: () => {
                 setSharingResult(null);
                 reset();
@@ -344,7 +335,7 @@ export default function Index({ auth, results, filters }: PageProps<{
                                         <div className="flex gap-1">
 
                                             <Link
-                                                href={route('test-results.show', group.order_number.replace('/', '-'))}
+                                                href={route('test-results.show', group.order_number)}
                                                 className="p-1.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 hover:text-indigo-600 transition-colors"
                                                 title="View & Print Report"
                                             >

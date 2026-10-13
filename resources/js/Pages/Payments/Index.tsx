@@ -34,12 +34,21 @@ interface Payment {
     notes: string | null;
     created_at: string;
     order_number: string;
+    order_total_price?: number;
+    order_total_discount?: number;
+    order_total_billed?: number;
+    order_total_paid?: number;
+    order_balance?: number;
     patient?: {
         first_name: string;
         last_name: string;
     };
     tests?: Array<{
+        id?: number;
         test_name: string;
+        price?: number;
+        discount?: number;
+        net_price?: number;
     }>;
     processedBy: {
         first_name: string;
@@ -193,11 +202,28 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                                 {payment.patient?.first_name || 'Unknown'} {payment.patient?.last_name || ''}
                                             </div>
                                             <div className="text-[10px] text-gray-500 truncate max-w-[200px]">
-                                                {payment.tests?.map(t => t.test_name).join(', ') || 'N/A'}
+                                                {payment.tests?.map(t => t?.test_name || 'Deleted Test').join(', ') || 'N/A'}
                                             </div>
                                         </td>
-                                        <td className="px-6 py-4 whitespace-nowrap text-sm font-black text-green-600">
-                                            {formatCurrency(payment.amount_paid)}
+                                        <td className="px-6 py-4 whitespace-nowrap text-sm">
+                                            <div className="font-black text-green-600">
+                                                {formatCurrency(payment.amount_paid)}
+                                            </div>
+                                            {payment.order_total_billed !== undefined && (
+                                                <div className="text-[11px] text-gray-500 mt-0.5 flex flex-wrap items-center gap-1">
+                                                    <span>Billed: <strong className="text-gray-700 dark:text-gray-300">{formatCurrency(payment.order_total_billed)}</strong></span>
+                                                    {Number(payment.order_total_discount) > 0 && (
+                                                        <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
+                                                            -{formatCurrency(Number(payment.order_total_discount))}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+                                            {Number(payment.order_balance) > 0 && (
+                                                <div className="text-[10px] text-red-500 font-bold">
+                                                    Bal: {formatCurrency(Number(payment.order_balance))}
+                                                </div>
+                                            )}
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <span className="flex items-center text-xs text-gray-600 dark:text-gray-400">
@@ -318,10 +344,10 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                     
                     {/* Print-only Lab Header */}
                     <div className="hidden print:block text-center mb-4 border-b border-dashed border-black pb-4">
-                        <div className="font-black text-sm uppercase">{auth?.user?.lab?.name || 'Laboratory'}</div>
-                        <div className="text-[11px] mt-1">{auth?.user?.lab?.address}</div>
-                        <div className="text-[11px]">{auth?.user?.lab?.phone}</div>
-                        <div className="text-[12px] mt-2 font-bold uppercase tracking-widest">Payment Receipt</div>
+                        <div className="font-black text-base uppercase">{auth?.user?.lab?.name || 'Laboratory'}</div>
+                        <div className="text-[13px] mt-1">{auth?.user?.lab?.address}</div>
+                        <div className="text-[13px]">{auth?.user?.lab?.phone}</div>
+                        <div className="text-[14px] mt-2 font-bold uppercase tracking-widest">Payment Receipt</div>
                     </div>
 
                     <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-6 flex items-center print:hidden">
@@ -329,7 +355,7 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                         Transaction Receipt: {showingDetails?.payment_id}
                     </h2>
                     
-                    <div className="hidden print:flex justify-between items-center text-[10px] font-bold mb-4">
+                    <div className="hidden print:flex justify-between items-center text-[12px] font-bold mb-4">
                         <span>Receipt No:</span>
                         <span>{showingDetails?.payment_id}</span>
                     </div>
@@ -338,14 +364,14 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                         <div className="bg-gray-50 dark:bg-gray-900/50 p-6 rounded-xl border border-dashed dark:border-gray-700 print:bg-transparent print:p-0 print:border-none print:rounded-none">
                             <div className="flex justify-between items-start mb-6 pb-6 border-b border-dashed dark:border-gray-700 print:mb-3 print:pb-3 print:border-black">
                                 <div>
-                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1 print:text-black print:text-[10px]">Patient Name</div>
-                                    <div className="text-lg font-black text-gray-900 dark:text-white uppercase print:text-sm print:text-black">
+                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1 print:text-black print:text-[12px]">Patient Name</div>
+                                    <div className="text-lg font-black text-gray-900 dark:text-white uppercase print:text-base print:text-black">
                                         {showingDetails?.patient?.first_name} {showingDetails?.patient?.last_name}
                                     </div>
                                 </div>
                                 <div className="text-right">
-                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1 print:text-black print:text-[10px]">Date Paid</div>
-                                    <div className="text-sm font-bold text-gray-800 dark:text-gray-200 print:text-[11px] print:text-black">
+                                    <div className="text-[10px] font-bold text-gray-400 uppercase mb-1 print:text-black print:text-[12px]">Date Paid</div>
+                                    <div className="text-sm font-bold text-gray-800 dark:text-gray-200 print:text-[13px] print:text-black">
                                         {showingDetails && new Date(showingDetails.payment_date).toLocaleDateString()}
                                     </div>
                                 </div>
@@ -353,20 +379,54 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
 
                             <div className="space-y-4 print:space-y-2">
                                 <div className="flex flex-col bg-white dark:bg-gray-800 p-3 rounded-lg border dark:border-gray-700 print:bg-transparent print:border-none print:p-0">
-                                    <span className="text-sm font-bold text-gray-500 print:text-black print:text-[11px]">Services rendered:</span>
-                                    <span className="text-sm font-black text-gray-800 dark:text-gray-100 print:text-black print:text-[11px]">
-                                        {showingDetails?.tests?.map(t => t.test_name).join(', ')}
-                                    </span>
+                                    <span className="text-sm font-bold text-gray-500 print:text-black print:text-[13px] mb-1">Services rendered:</span>
+                                    <div className="divide-y divide-gray-100 dark:divide-gray-700">
+                                        {showingDetails?.tests?.map((t, idx) => (
+                                            <div key={idx} className="flex justify-between py-1 text-sm">
+                                                <span className="font-medium text-gray-800 dark:text-gray-200 print:text-black">{t?.test_name || 'Deleted Test'}</span>
+                                                {t?.price !== undefined && (
+                                                    <span className="text-gray-600 dark:text-gray-400 print:text-black">
+                                                        {Number(t.discount) > 0 ? (
+                                                            <>
+                                                                <span className="line-through text-xs mr-1 text-gray-400 print:text-gray-600">{formatCurrency(t.price)}</span>
+                                                                <span className="font-bold text-gray-900 dark:text-gray-100 print:text-black">{formatCurrency(t.net_price ?? (t.price - (t.discount || 0)))}</span>
+                                                            </>
+                                                        ) : (
+                                                            formatCurrency(t.price)
+                                                        )}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                    {Number(showingDetails?.order_total_discount) > 0 && (
+                                        <div className="flex justify-between pt-2 border-t border-dashed mt-2 text-xs font-bold text-purple-600 print:text-black">
+                                            <span>Total Discount:</span>
+                                            <span>-{formatCurrency(Number(showingDetails?.order_total_discount))}</span>
+                                        </div>
+                                    )}
+                                    {showingDetails?.order_total_billed !== undefined && (
+                                        <div className="flex justify-between pt-1 text-xs font-bold text-gray-700 dark:text-gray-300 print:text-black">
+                                            <span>Net Billed:</span>
+                                            <span>{formatCurrency(Number(showingDetails?.order_total_billed))}</span>
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="flex justify-between items-center bg-green-50 dark:bg-green-900/20 p-4 rounded-lg border border-green-100 dark:border-green-800 print:bg-transparent print:border-none print:border-y print:border-black print:border-dashed print:py-2 print:px-0 print:my-3">
-                                    <span className="text-sm font-black text-green-800 dark:text-green-300 uppercase print:text-black print:text-[12px]">Amount Paid:</span>
-                                    <span className="text-xl font-black text-green-600 print:text-black print:text-sm">{showingDetails && formatCurrency(Number(showingDetails.amount_paid))}</span>
+                                    <span className="text-sm font-black text-green-800 dark:text-green-300 uppercase print:text-black print:text-[14px]">Amount Paid:</span>
+                                    <span className="text-xl font-black text-green-600 print:text-black print:text-base">{showingDetails && formatCurrency(Number(showingDetails.amount_paid))}</span>
                                 </div>
+                                {Number(showingDetails?.order_balance) > 0 && (
+                                    <div className="flex justify-between items-center bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-100 dark:border-red-800 print:bg-transparent print:border-none print:p-0">
+                                        <span className="text-xs font-bold text-red-700 dark:text-red-400 uppercase print:text-black">Remaining Balance:</span>
+                                        <span className="text-sm font-black text-red-600 print:text-black">{formatCurrency(Number(showingDetails?.order_balance))}</span>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4 text-[11px] text-gray-500 uppercase tracking-wider font-bold print:mt-6 print:text-black print:text-[9px] print:gap-2">
+                    <div className="grid grid-cols-2 gap-4 text-[11px] text-gray-500 uppercase tracking-wider font-bold print:mt-6 print:text-black print:text-[11px] print:gap-2">
                         <div className="flex items-center">
                             Processed By: {showingDetails?.processedBy?.first_name || 'System'}
                         </div>
@@ -375,8 +435,8 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                         </div>
                     </div>
 
-                    <div className="hidden print:block text-center mt-6 pt-4 border-t border-dashed border-black text-[10px]">
-                        <p>Thank you for choosing us!</p>
+                    <div className="hidden print:block text-center mt-6 pt-4 border-t border-dashed border-black text-[12px]">
+                        <p>Thank you for choosing {auth?.user?.lab?.name || 'us'}!</p>
                         <p>Get well soon.</p>
                     </div>
 

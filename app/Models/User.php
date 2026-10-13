@@ -13,6 +13,8 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Notifications\Notifiable;
 
+use App\Casts\LabEncrypted;
+
 class User extends Authenticatable
 {
     use Syncable, SoftDeletes;
@@ -102,11 +104,20 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'birth_date' => 'date',
             'hired_date' => 'date',
             'is_active' => 'boolean',
             'is_super_admin' => 'boolean',
             'permissions' => 'array',
+            
+            'phone' => LabEncrypted::class,
+            'address' => LabEncrypted::class,
+            'birth_date' => LabEncrypted::class,
+            'bank_name' => LabEncrypted::class,
+            'account_number' => LabEncrypted::class,
+            'spouse_name' => LabEncrypted::class,
+            'next_of_kin_name' => LabEncrypted::class,
+            'next_of_kin_phone' => LabEncrypted::class,
+            'next_of_kin_address' => LabEncrypted::class,
         ];
     }
 
@@ -118,6 +129,34 @@ class User extends Authenticatable
     public function lab()
     {
         return $this->belongsTo(Lab::class);
+    }
+
+    /**
+     * Resilient lab accessor for single-tenant desktop app and standard web app.
+     */
+    public function getLabAttribute()
+    {
+        if ($this->relationLoaded('lab')) {
+            $lab = $this->getRelation('lab');
+            if ($lab) {
+                return $lab;
+            }
+        }
+
+        $lab = $this->lab()->first();
+        if (!$lab && (env('NATIVEPHP_RUNNING', false) || config('database.default') === 'sqlite')) {
+            $lab = Lab::first();
+            if ($lab) {
+                $this->setRelation('lab', $lab);
+                if (!$this->lab_id) {
+                    $this->lab_id = $lab->id;
+                    try {
+                        $this->saveQuietly();
+                    } catch (\Throwable $e) {}
+                }
+            }
+        }
+        return $lab;
     }
 
     /**

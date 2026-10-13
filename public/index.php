@@ -13,6 +13,62 @@ if (file_exists($maintenance = __DIR__.'/../storage/framework/maintenance.php'))
 // Register the Composer autoloader...
 require __DIR__.'/../vendor/autoload.php';
 
+// ──────────────────────────────────────────────────────────
+// PRE-BOOT: Ensure SQLite tables exist BEFORE Laravel boots.
+// When running inside NativePHP/Electron, the session/auth
+// middleware will query the `users` table during the very
+// first request.  If the database is blank (fresh install),
+// that query crashes the entire PHP process before any
+// service provider has a chance to run migrations.
+// ──────────────────────────────────────────────────────────
+if (getenv('NATIVEPHP_RUNNING') === 'true') {
+    $dbPath = getenv('DB_DATABASE') ?: (getenv('NATIVEPHP_DATABASE_PATH') ?: null);
+    $flagFile = $dbPath ? dirname($dbPath) . '/.migrated' : null;
+
+    $appVersion = '1.9.0';
+    $needsMigration = !$flagFile || !file_exists($flagFile) || trim((string)@file_get_contents($flagFile)) !== $appVersion;
+
+    if ($dbPath && $flagFile && $needsMigration && file_exists($dbPath)) {
+        try {
+            // Find the PHP binary used by this process
+            $phpBin = PHP_BINARY ?: 'php';
+            $artisanPath = realpath(__DIR__ . '/../artisan');
+
+            if ($artisanPath) {
+                $cmd = escapeshellarg($phpBin)
+                     . ' ' . escapeshellarg($artisanPath)
+                     . ' migrate --database=sqlite --force 2>&1';
+
+                $output = [];
+                $exitCode = 0;
+                exec($cmd, $output, $exitCode);
+
+                // Log the result for debugging
+                $logDir = dirname($dbPath);
+                @file_put_contents(
+                    $logDir . '/pre_boot_migration.log',
+                    date('Y-m-d H:i:s') . " | exit={$exitCode}\n" . implode("\n", $output) . "\n",
+                    FILE_APPEND
+                );
+
+                if ($exitCode === 0) {
+                    @file_put_contents($flagFile, $appVersion);
+                }
+            }
+
+            // Execution finished
+        } catch (\Exception $e) {
+            // Silently continue — Laravel will report the error properly
+            $logDir = dirname($dbPath ?? '/tmp/fallback');
+            @file_put_contents(
+                $logDir . '/pre_boot_migration.log',
+                date('Y-m-d H:i:s') . " | PRE-BOOT ERROR: " . $e->getMessage() . "\n",
+                FILE_APPEND
+            );
+        }
+    }
+}
+
 // Bootstrap Laravel and handle the request...
 /** @var Application $app */
 $app = require_once __DIR__.'/../bootstrap/app.php';

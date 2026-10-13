@@ -16,14 +16,18 @@ import {
     Calendar,
     Plus,
     Trash2,
+    Edit,
     PieChart,
     Filter,
     Eye,
     EyeOff,
-    Printer
+    Printer,
+    CheckCircle,
+    Percent,
+    Tag
 } from 'lucide-react';
 import { formatDate } from '@/Utils/dateUtils';
-import { FormEventHandler, useState, Fragment } from 'react';
+import { FormEventHandler, useState, useEffect, Fragment } from 'react';
 
 interface IncomeSource {
     total_amount: string | number;
@@ -52,10 +56,16 @@ interface Props extends PageProps {
         data: Expense[];
         links: any[];
     };
+    expensesByCategory: { category: string, total_amount: number | string }[];
     totalIncome: number;
+    totalWalletBalances: number;
+    totalWalletSpent: number;
     totalExpenses: number;
     totalBalance: number;
     totalBilled: number;
+    grossBilled?: number;
+    totalDiscountGiven?: number;
+    periodPaid: number;
     outstanding: number;
     outstandingOrders: {
         data: any[];
@@ -65,17 +75,44 @@ interface Props extends PageProps {
         start_date: string;
         end_date: string;
         payment_status: string;
+        expense_search?: string;
+        expense_start_date?: string;
+        expense_end_date?: string;
     };
     expenseCategories: string[];
     doctors: { id: number, name: string }[];
+    hospitals: { id: number, name: string }[];
 }
 
-export default function Index({ auth, incomeSources, expenses, outstandingOrders, totalIncome, totalExpenses, totalBalance, totalBilled, outstanding, filters, expenseCategories: expenseCategoriesProps = [], doctors = [] }: Props) {
+export default function Index({ 
+    auth, 
+    incomeSources = { data: [], links: [] }, 
+    expenses = { data: [], links: [] }, 
+    expensesByCategory = [], 
+    outstandingOrders = { data: [], links: [] }, 
+    totalIncome = 0, 
+    totalWalletBalances = 0, 
+    totalWalletSpent = 0, 
+    totalExpenses = 0, 
+    totalBalance = 0, 
+    totalBilled = 0, 
+    grossBilled = 0,
+    totalDiscountGiven = 0,
+    periodPaid = 0, 
+    outstanding = 0, 
+    filters = { start_date: '', end_date: '', payment_status: 'All' }, 
+    expenseCategories: expenseCategoriesProps = [], 
+    doctors = [], 
+    hospitals = [] 
+}: Props) {
     const currency = auth?.user?.lab?.currency || '₦';
 
-    const [startDate, setStartDate] = useState(filters.start_date);
-    const [endDate, setEndDate] = useState(filters.end_date);
-    const [paymentStatus, setPaymentStatus] = useState(filters.payment_status || 'All');
+    const [startDate, setStartDate] = useState(filters?.start_date || '');
+    const [endDate, setEndDate] = useState(filters?.end_date || '');
+    const [paymentStatus, setPaymentStatus] = useState(filters?.payment_status || 'All');
+    const [expenseSearch, setExpenseSearch] = useState(filters?.expense_search || '');
+    const [expenseStartDate, setExpenseStartDate] = useState(filters?.expense_start_date || filters?.start_date || '');
+    const [expenseEndDate, setExpenseEndDate] = useState(filters?.expense_end_date || filters?.end_date || '');
     const [isAddingExpense, setIsAddingExpense] = useState(false);
     const canViewSensitiveData = auth.user.role === 'admin' || auth.user.is_super_admin || (auth.user as any).permissions?.includes('accounting.view_sensitive');
     const [revealStats, setRevealStats] = useState(canViewSensitiveData);
@@ -93,16 +130,32 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
     const [editingPaymentId, setEditingPaymentId] = useState<number | null>(null);
     const [individualPaymentAmount, setIndividualPaymentAmount] = useState('');
 
+    const [editingExpenseId, setEditingExpenseId] = useState<number | null>(null);
+
+    const [isRenamingCategoryModalOpen, setIsRenamingCategoryModalOpen] = useState(false);
+    const { data: renameData, setData: setRenameData, post: postRename, processing: renaming, errors: renameErrors, reset: resetRename } = useForm({
+        old_category: '',
+        new_category: ''
+    });
+
+    useEffect(() => {
+        if (expenseCategoriesProps.length > 0) {
+            setExpenseCategories(expenseCategoriesProps);
+        }
+    }, [expenseCategoriesProps]);
+
     const canManageFinance = auth.user.is_super_admin || (auth.user as any).permissions?.includes('billing.manage');
 
-    const formatAmount = (amount: number) => {
+    const formatAmount = (amount: number | string | null | undefined) => {
         if (!revealStats) {
             return '****';
         }
-        return `${currency}${Number(amount).toLocaleString()}`;
+        const num = Number(amount);
+        if (isNaN(num)) return `${currency}0.00`;
+        return `${currency}${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     };
 
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, put, processing, errors, reset, clearErrors } = useForm({
         amount: '',
         category: 'Reagents',
         description: '',
@@ -115,6 +168,9 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
             start_date: startDate,
             end_date: endDate,
             payment_status: paymentStatus,
+            expense_search: expenseSearch,
+            expense_start_date: expenseStartDate,
+            expense_end_date: expenseEndDate,
         }, { preserveState: true });
     };
 
@@ -128,16 +184,38 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
         });
     };
 
+    const submitUpdateExpense: FormEventHandler = (e) => {
+        e.preventDefault();
+        if (!editingExpenseId) return;
+        put(route('expenses.update', editingExpenseId), {
+            onSuccess: () => {
+                reset();
+                setEditingExpenseId(null);
+            },
+        });
+    };
+
+    const openEditModal = (expense: Expense) => {
+        setData({
+            amount: expense.amount.toString(),
+            category: expense.category,
+            description: expense.description,
+            entry_date: expense.entry_date,
+        });
+        clearErrors();
+        setEditingExpenseId(expense.id);
+    };
+
     const deleteExpense = (id: number) => {
         if (confirm('Are you sure you want to delete this expense record?')) {
             router.delete(route('expenses.destroy', id));
         }
     };
 
-    const fetchSourcePatients = (source: IncomeSource) => {
+    const fetchSourcePatients = (source: IncomeSource, fetchAll: boolean = false) => {
         setLoadingPatients(true);
         setSourcePatients([]);
-        fetch(route('accounting.source-patients') + `?source_type=${source.source_type}&source_name=${encodeURIComponent(source.source_name)}&start_date=${startDate}&end_date=${endDate}`)
+        fetch(route('accounting.source-patients') + `?source_type=${source.source_type}&source_name=${encodeURIComponent(source.source_name)}&start_date=${startDate}&end_date=${endDate}${fetchAll ? '&fetch_all=1' : ''}`)
             .then(res => res.json())
             .then(data => {
                 setSourcePatients(data);
@@ -152,7 +230,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
     const handleBatchPay = (isFullPayment = false) => {
         if (!selectedSource) return;
 
-        const outstandingBalance = sourcePatients.reduce((acc, curr) => acc + (curr.price - curr.discount - curr.amount_paid), 0);
+        const outstandingBalance = sourcePatients.reduce((acc, curr) => acc + (Number(curr.price || 0) - Number(curr.discount || 0) - Number(curr.amount_paid || 0)), 0);
         const amountToPay = isFullPayment ? outstandingBalance : partPaymentAmount;
 
         if (!amountToPay || amountToPay <= 0) {
@@ -171,7 +249,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
             }, {
                 onSuccess: () => {
                     setPartPaymentAmount('');
-                    fetchSourcePatients(selectedSource); // Refresh data instead of closing modal
+                    fetchSourcePatients(selectedSource, true); // Refresh data instead of closing modal
                 }
             });
         }
@@ -195,7 +273,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
             }, {
                 onSuccess: () => {
                     setDiscountPercentage('');
-                    fetchSourcePatients(selectedSource);
+                    fetchSourcePatients(selectedSource, true);
                 }
             });
         }
@@ -203,7 +281,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
 
     const handleIndividualPayment = (order: any) => {
         if (!individualPaymentAmount || Number(individualPaymentAmount) <= 0) return;
-        if (confirm(`Record payment of ${currency}${individualPaymentAmount} for ${order.patient.first_name}?`)) {
+        if (confirm(`Record payment of ${currency}${individualPaymentAmount} for ${order.patient?.first_name || 'Patient'}?`)) {
             router.post(route('payments.store'), {
                 test_order_id: order.id,
                 amount_paid: individualPaymentAmount,
@@ -215,7 +293,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                 onSuccess: () => {
                     setEditingPaymentId(null);
                     setIndividualPaymentAmount('');
-                    if (selectedSource) fetchSourcePatients(selectedSource);
+                    if (selectedSource) fetchSourcePatients(selectedSource, true);
                 }
             });
         }
@@ -228,6 +306,21 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
             setNewCategoryName('');
             setIsAddingCategory(false);
         }
+    };
+
+    const submitRenameCategory: FormEventHandler = (e) => {
+        e.preventDefault();
+        postRename(route('expenses.rename-category'), {
+            onSuccess: () => {
+                setIsRenamingCategoryModalOpen(false);
+                resetRename();
+            }
+        });
+    };
+
+    const openRenameModal = () => {
+        setRenameData({ old_category: expenseCategories[0] || '', new_category: '' });
+        setIsRenamingCategoryModalOpen(true);
     };
 
     return (
@@ -297,6 +390,30 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                     </datalist>
                                 </div>
 
+                                <div className="flex items-center gap-2 relative ml-2 pl-4 border-l border-gray-200 dark:border-gray-700">
+                                    <input
+                                        type="text"
+                                        list="hospitals-list"
+                                        placeholder="Search Hospital..."
+                                        className="text-sm border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm h-9 w-48"
+                                        onChange={(e) => {
+                                            const hospName = e.target.value;
+                                            const hosp = hospitals.find(h => h.name === hospName);
+                                            if (hosp) {
+                                                const source = { source_type: 'Hospital', source_name: hosp.name, total_amount: 0 };
+                                                setSelectedSource(source);
+                                                fetchSourcePatients(source, true);
+                                                e.target.value = ''; // Reset so they can search another
+                                            }
+                                        }}
+                                    />
+                                    <datalist id="hospitals-list">
+                                        {hospitals.map(hosp => (
+                                            <option key={hosp.id} value={hosp.name} />
+                                        ))}
+                                    </datalist>
+                                </div>
+
                                 {canViewSensitiveData && (
                                     <button
                                         type="button"
@@ -310,12 +427,17 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                             </form>
 
                             {canManageFinance && (
-                                <PrimaryButton
-                                    onClick={() => setIsAddingExpense(!isAddingExpense)}
-                                    className="bg-indigo-600 hover:bg-indigo-700 flex items-center gap-2"
-                                >
-                                    <Plus className="h-4 w-4" /> Record Expense
-                                </PrimaryButton>
+                                <div className="flex items-center gap-2">
+                                    <SecondaryButton onClick={openRenameModal} className="h-9 hidden md:flex items-center">
+                                        <Edit className="h-4 w-4 mr-2 text-indigo-500" /> Rename Category
+                                    </SecondaryButton>
+                                    <PrimaryButton
+                                        onClick={() => setIsAddingExpense(!isAddingExpense)}
+                                        className="bg-indigo-600 hover:bg-indigo-700 flex items-center gap-2 h-9"
+                                    >
+                                        <Plus className="h-4 w-4" /> Record Expense
+                                    </PrimaryButton>
+                                </div>
                             )}
                         </div>
 
@@ -362,6 +484,29 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                     </div>
                                 </div>
 
+                                <div className="bg-purple-50 dark:bg-purple-900/20 p-6 rounded-xl border border-purple-100 dark:border-purple-800">
+                                    <div className="flex items-center justify-between mb-2">
+                                        <span className="text-purple-600 dark:text-purple-400 text-sm font-bold uppercase tracking-wider">Total Discounts Given</span>
+                                        <Percent className="h-8 w-8 text-purple-500" />
+                                    </div>
+                                    <div className="text-3xl font-black text-purple-700 dark:text-purple-300">
+                                        {formatAmount(totalDiscountGiven)}
+                                    </div>
+                                    <div className="text-xs text-purple-600 dark:text-purple-400 mt-1 font-semibold">
+                                        Gross Billed: {formatAmount(grossBilled)}
+                                    </div>
+                                </div>
+
+                                <div className="bg-indigo-50 dark:bg-indigo-900/20 p-6 rounded-xl border border-indigo-100 dark:border-indigo-800">
+                                    <div className="flex items-center justify-between mb-2">
+                                        <span className="text-indigo-600 dark:text-indigo-400 text-sm font-bold uppercase tracking-wider">Received for Period Orders</span>
+                                        <CheckCircle className="h-8 w-8 text-indigo-500" />
+                                    </div>
+                                    <div className="text-3xl font-black text-indigo-700 dark:text-indigo-300">
+                                        {formatAmount(periodPaid)}
+                                    </div>
+                                </div>
+
                                 <div className="bg-orange-50 dark:bg-orange-900/20 p-6 rounded-xl border border-orange-100 dark:border-orange-800">
                                     <div className="flex items-center justify-between mb-2">
                                         <span className="text-orange-600 dark:text-orange-400 text-sm font-bold uppercase tracking-wider">Total Outstanding</span>
@@ -369,6 +514,26 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                     </div>
                                     <div className="text-3xl font-black text-orange-700 dark:text-orange-300">
                                         {formatAmount(outstanding)}
+                                    </div>
+                                </div>
+
+                                <div className="bg-cyan-50 dark:bg-cyan-900/20 p-6 rounded-xl border border-cyan-100 dark:border-cyan-800">
+                                    <div className="flex items-center justify-between mb-2">
+                                        <span className="text-cyan-600 dark:text-cyan-400 text-sm font-bold uppercase tracking-wider">Total Wallet Balances</span>
+                                        <Wallet className="h-8 w-8 text-cyan-500" />
+                                    </div>
+                                    <div className="text-3xl font-black text-cyan-700 dark:text-cyan-300">
+                                        {formatAmount(totalWalletBalances)}
+                                    </div>
+                                </div>
+
+                                <div className="bg-fuchsia-50 dark:bg-fuchsia-900/20 p-6 rounded-xl border border-fuchsia-100 dark:border-fuchsia-800">
+                                    <div className="flex items-center justify-between mb-2">
+                                        <span className="text-fuchsia-600 dark:text-fuchsia-400 text-sm font-bold uppercase tracking-wider">Total Wallet Spending</span>
+                                        <ArrowDownCircle className="h-8 w-8 text-fuchsia-500" />
+                                    </div>
+                                    <div className="text-3xl font-black text-fuchsia-700 dark:text-fuchsia-300">
+                                        {formatAmount(totalWalletSpent)}
                                     </div>
                                 </div>
                             </div>
@@ -508,7 +673,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y dark:divide-gray-700">
-                                        {incomeSources.data.length > 0 ? incomeSources.data.map((item, idx) => (
+                                        {(incomeSources?.data || []).length > 0 ? (incomeSources?.data || []).map((item, idx) => (
                                             <tr
                                                 key={idx}
                                                 className="text-sm hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer transition-colors"
@@ -538,7 +703,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                 </table>
                             </div>
                             <div className="p-4 border-t dark:border-gray-700">
-                                <Pagination links={incomeSources.links} />
+                                <Pagination links={incomeSources?.links || []} />
                             </div>
                         </div>
 
@@ -652,7 +817,9 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                                 <th className="p-3">Lab No</th>
                                                 <th className="p-3">Name</th>
                                                 <th className="p-3">Investigations</th>
-                                                <th className="p-3 text-right">Amount</th>
+                                                <th className="p-3 text-right">Gross</th>
+                                                <th className="p-3 text-right">Discount</th>
+                                                <th className="p-3 text-right">Net Billed</th>
                                                 <th className="p-3 text-right print:hidden text-indigo-600 bg-indigo-50/50 dark:bg-indigo-900/20">Paid in Period</th>
                                                 <th className="p-3 text-right print:hidden">Balance</th>
                                                 <th className="p-3 text-center print:hidden">Status</th>
@@ -660,11 +827,16 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                         </thead>
                                         <tbody className="divide-y dark:divide-gray-700">
                                             {loadingPatients ? (
-                                                <tr><td colSpan={8} className="p-8 text-center border-0">Loading...</td></tr>
-                                            ) : sourcePatients.length === 0 ? (
-                                                <tr><td colSpan={8} className="p-8 text-center italic text-gray-500 border-0">No records found.</td></tr>
-                                            ) : sourcePatients.map((p: any) => {
-                                                const balance = p.price - p.discount - p.amount_paid;
+                                                <tr><td colSpan={10} className="p-8 text-center border-0">Loading...</td></tr>
+                                            ) : (sourcePatients || []).length === 0 ? (
+                                                <tr><td colSpan={10} className="p-8 text-center italic text-gray-500 border-0">No records found.</td></tr>
+                                            ) : (sourcePatients || []).map((p: any) => {
+                                                const gross = Number(p.price || 0);
+                                                const disc = Number(p.discount || 0);
+                                                const net = Math.max(0, gross - disc);
+                                                const paidInPeriod = Number(p.period_payments || 0);
+                                                const totalPaid = Number(p.amount_paid || 0);
+                                                const balance = Math.max(0, net - totalPaid);
                                                 return (
                                                 <Fragment key={p.id}>
                                                     <tr 
@@ -684,14 +856,16 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                                         <td className="p-3 text-[11px] whitespace-nowrap">{formatDate(p.ordered_at)}</td>
                                                         <td className="p-3 font-mono text-[11px] font-bold">{p.order_number}</td>
                                                         <td className="p-3 font-medium dark:text-gray-200">
-                                                            {p.patient.first_name} {p.patient.last_name}
+                                                            {p.patient?.first_name} {p.patient?.last_name}
                                                         </td>
                                                         <td className="p-3 text-[11px] max-w-[200px]">
                                                             {p.test?.test_name || 'N/A'}
                                                         </td>
-                                                        <td className="p-3 text-right font-bold">{currency}{Number(p.price - p.discount).toLocaleString()}</td>
-                                                        <td className="p-3 text-right text-indigo-700 font-black bg-indigo-50/30 dark:bg-indigo-900/10 print:hidden">{currency}{Number(p.period_payments || 0).toLocaleString()}</td>
-                                                        <td className="p-3 text-right text-red-500 font-bold print:hidden">{currency}{balance.toLocaleString()}</td>
+                                                        <td className="p-3 text-right text-gray-500">{currency}{gross.toLocaleString()}</td>
+                                                        <td className="p-3 text-right font-medium text-emerald-600">{disc > 0 ? `-${currency}${disc.toLocaleString()}` : '-'}</td>
+                                                        <td className="p-3 text-right font-bold text-gray-900 dark:text-gray-100">{currency}{net.toLocaleString()}</td>
+                                                        <td className="p-3 text-right text-indigo-700 font-black bg-indigo-50/30 dark:bg-indigo-900/10 print:hidden">{currency}{paidInPeriod.toLocaleString()}</td>
+                                                        <td className={`p-3 text-right font-bold print:hidden ${balance > 0 ? 'text-red-500' : 'text-emerald-600'}`}>{currency}{balance.toLocaleString()}</td>
                                                         <td className="p-3 text-center print:hidden">
                                                             <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${p.payment_status === 'paid' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
                                                                 {p.payment_status}
@@ -700,10 +874,10 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                                     </tr>
                                                     {editingPaymentId === p.id && (
                                                         <tr className="bg-indigo-50/50 dark:bg-indigo-900/30 print:hidden border-b-2 border-indigo-200 dark:border-indigo-800">
-                                                            <td colSpan={8} className="p-3">
+                                                            <td colSpan={10} className="p-3">
                                                                 <div className="flex items-center justify-end gap-3 w-full">
                                                                     <span className="text-xs font-bold text-indigo-800 dark:text-indigo-200">
-                                                                        Pay for {p.patient.first_name} {p.patient.last_name}:
+                                                                        Pay for {p.patient?.first_name} {p.patient?.last_name}:
                                                                     </span>
                                                                     <TextInput
                                                                         type="number"
@@ -743,8 +917,8 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                         </tbody>
                                         <tfoot className="bg-gray-100 dark:bg-gray-900/80 font-bold">
                                             <tr>
-                                                <td colSpan={4} className="p-3 text-right uppercase text-xs tracking-wider">Total Amount:</td>
-                                                <td className="p-3 text-right text-base border-t-2 border-double border-gray-400">{currency}{sourcePatients.reduce((acc, curr) => acc + (Number(curr.price) - Number(curr.discount)), 0).toLocaleString()}
+                                                <td colSpan={6} className="p-3 text-right uppercase text-xs tracking-wider">Total Net Billed:</td>
+                                                <td className="p-3 text-right text-base border-t-2 border-double border-gray-400">{currency}{(sourcePatients || []).reduce((acc, curr) => acc + (Number(curr.price || 0) - Number(curr.discount || 0)), 0).toLocaleString()}
                                                 </td>
                                                 <td colSpan={3} className="print:hidden"></td>
                                             </tr>
@@ -770,11 +944,55 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
 
                         {/* Recent Expenses List */}
                         <div className="bg-white dark:bg-gray-800 overflow-hidden shadow-sm sm:rounded-lg">
-                            <div className="p-6 border-b dark:border-gray-700 flex items-center justify-between">
-                                <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                                    <ArrowDownCircle className="h-5 w-5 text-rose-500" /> Expense Records
-                                </h3>
+                            <div className="p-6 border-b dark:border-gray-700 flex flex-col gap-4">
+                                <div className="flex items-center justify-between">
+                                    <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                                        <ArrowDownCircle className="h-5 w-5 text-rose-500" /> Expense Records
+                                    </h3>
+                                </div>
+                                <form onSubmit={handleFilter} className="flex flex-wrap items-center gap-2">
+                                    <div className="relative flex-1 min-w-[150px]">
+                                        <TextInput
+                                            className="w-full text-xs h-9"
+                                            placeholder="Search category, description..."
+                                            value={expenseSearch}
+                                            onChange={(e) => setExpenseSearch(e.target.value)}
+                                        />
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                        <TextInput
+                                            type="date"
+                                            value={expenseStartDate}
+                                            onChange={(e) => setExpenseStartDate(e.target.value)}
+                                            className="text-xs h-9"
+                                        />
+                                        <span className="text-gray-400 text-xs">to</span>
+                                        <TextInput
+                                            type="date"
+                                            value={expenseEndDate}
+                                            onChange={(e) => setExpenseEndDate(e.target.value)}
+                                            className="text-xs h-9"
+                                        />
+                                    </div>
+                                    <PrimaryButton type="submit" className="h-9 py-0 px-3 text-xs">
+                                        Filter
+                                    </PrimaryButton>
+                                </form>
                             </div>
+                            
+                            {expensesByCategory && expensesByCategory.length > 0 && (
+                                <div className="px-6 pb-2">
+                                    <div className="flex flex-wrap gap-2">
+                                        {expensesByCategory.map((cat, idx) => (
+                                            <div key={idx} className="bg-rose-50 dark:bg-rose-900/20 border border-rose-100 dark:border-rose-800 rounded-lg px-3 py-1.5 flex flex-col">
+                                                <span className="text-[10px] font-bold text-rose-500 uppercase">{cat.category}</span>
+                                                <span className="text-sm font-black text-rose-700 dark:text-rose-300">{formatAmount(Number(cat.total_amount))}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
                             <div className="p-6 overflow-x-auto">
                                 <table className="w-full text-left">
                                     <thead>
@@ -786,7 +1004,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y dark:divide-gray-700">
-                                        {expenses.data.length > 0 ? expenses.data.map((expense) => (
+                                        {(expenses?.data || []).length > 0 ? (expenses?.data || []).map((expense) => (
                                             <tr key={expense.id} className="text-sm hover:bg-gray-50 dark:hover:bg-gray-700/30">
                                                 <td className="py-3 px-2 text-gray-500 whitespace-nowrap">
                                                     {formatDate(expense.entry_date)}
@@ -798,6 +1016,13 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                                 <td className="py-3 px-2 text-right font-bold text-rose-600">{currency}{Number(expense.amount).toLocaleString()}
                                                 </td>
                                                 <td className="py-3 px-2 text-right">
+                                                    <button
+                                                        onClick={() => openEditModal(expense)}
+                                                        className="text-gray-400 hover:text-indigo-600 transition-colors mr-3"
+                                                        title="Edit Expense"
+                                                    >
+                                                        <Edit className="h-4 w-4" />
+                                                    </button>
                                                     <button
                                                         onClick={() => deleteExpense(expense.id)}
                                                         className="text-gray-400 hover:text-rose-600 transition-colors"
@@ -815,7 +1040,7 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                 </table>
                             </div>
                             <div className="p-4 border-t dark:border-gray-700">
-                                <Pagination links={expenses.links} />
+                                <Pagination links={expenses?.links || []} />
                             </div>
                         </div>
                     </div>
@@ -840,9 +1065,13 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                         <th className="pb-3 px-2"></th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y dark:divide-gray-700">
-                                    {outstandingOrders.data.length > 0 ? outstandingOrders.data.map((order) => {
-                                        const balance = order.total_price - order.total_discount - order.total_paid;
+                                    <tbody className="divide-y dark:divide-gray-700">
+                                    {(outstandingOrders?.data || []).length > 0 ? (outstandingOrders?.data || []).map((order) => {
+                                        const gross = Number(order.total_price || 0);
+                                        const disc = Number(order.total_discount || 0);
+                                        const net = Math.max(0, gross - disc);
+                                        const paid = Number(order.total_paid || 0);
+                                        const balance = Number(order.balance ?? Math.max(0, net - paid));
                                         return (
                                             <tr key={order.order_number} className="text-sm hover:bg-gray-50 dark:hover:bg-gray-700/30">
                                                 <td className="py-3 px-2">
@@ -860,13 +1089,21 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                                                         : 'N/A'}
                                                 </td>
                                                 <td className="py-3 px-2 text-right font-medium">
-                                                    {currency}{Number(order.total_price - order.total_discount).toLocaleString()}
+                                                    <div className="font-bold text-gray-900 dark:text-gray-100">
+                                                        {currency}{net.toLocaleString()}
+                                                    </div>
+                                                    {disc > 0 && (
+                                                        <div className="text-[10px] text-gray-400">
+                                                            <span className="line-through">{currency}{gross.toLocaleString()}</span>
+                                                            <span className="text-emerald-600 font-bold ml-1">(-{currency}{disc.toLocaleString()})</span>
+                                                        </div>
+                                                    )}
                                                 </td>
                                                 <td className="py-3 px-2 text-right font-medium text-emerald-600">
-                                                    {currency}{Number(order.total_paid).toLocaleString()}
+                                                    {currency}{paid.toLocaleString()}
                                                 </td>
                                                 <td className="py-3 px-2 text-right font-black text-rose-600">
-                                                    {currency}{Number(balance).toLocaleString()}
+                                                    {currency}{balance.toLocaleString()}
                                                 </td>
                                                 <td className="py-3 px-2 text-right">
                                                     <Link 
@@ -887,12 +1124,164 @@ export default function Index({ auth, incomeSources, expenses, outstandingOrders
                             </table>
                         </div>
                         <div className="p-4 border-t dark:border-gray-700">
-                            <Pagination links={outstandingOrders.links} />
+                            <Pagination links={outstandingOrders?.links || []} />
                         </div>
                     </div>
 
                 </div>
             </div>
+            <Modal show={editingExpenseId !== null} onClose={() => { setEditingExpenseId(null); reset(); }}>
+                <div className="p-6">
+                    <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-6 flex items-center gap-2">
+                        <Edit className="h-5 w-5 text-indigo-500" /> Edit Expense Record
+                    </h2>
+                    <form onSubmit={submitUpdateExpense} className="space-y-4">
+                        <div>
+                            <InputLabel htmlFor="edit_amount" value={`Amount (${currency})`} />
+                            <TextInput
+                                id="edit_amount"
+                                type="number"
+                                step="0.01"
+                                className="mt-1 block w-full"
+                                value={data.amount}
+                                onChange={(e) => setData('amount', e.target.value)}
+                                required
+                            />
+                            <InputError message={errors.amount} className="mt-2" />
+                        </div>
+                        <div>
+                            <div className="flex justify-between items-center mb-1">
+                                <InputLabel htmlFor="edit_category" value="Category" />
+                                <button
+                                    type="button"
+                                    onClick={() => setIsAddingCategory(true)}
+                                    className="text-[10px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center"
+                                >
+                                    <Plus className="h-2.5 w-2.5 mr-0.5" /> ADD NEW
+                                </button>
+                            </div>
+                            {isAddingCategory ? (
+                                <div className="flex gap-1 animate-in zoom-in-95 duration-200">
+                                    <TextInput
+                                        className="block w-full h-11 text-sm"
+                                        value={newCategoryName}
+                                        onChange={(e) => setNewCategoryName(e.target.value)}
+                                        placeholder="Category Name"
+                                        autoFocus
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                addCategory();
+                                            }
+                                            if (e.key === 'Escape') setIsAddingCategory(false);
+                                        }}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={addCategory}
+                                        className="bg-indigo-600 text-white px-3 rounded hover:bg-indigo-700"
+                                    >
+                                        <Plus className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsAddingCategory(false)}
+                                        className="text-gray-400 px-2 hover:text-gray-600"
+                                    >
+                                        <EyeOff className="h-4 w-4" />
+                                    </button>
+                                </div>
+                            ) : (
+                                <select
+                                    id="edit_category"
+                                    className="block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm h-11 mt-1"
+                                    value={data.category}
+                                    onChange={(e) => setData('category', e.target.value)}
+                                    required
+                                >
+                                    {expenseCategories.map((cat: string) => <option key={cat} value={cat}>{cat}</option>)}
+                                </select>
+                            )}
+                            <InputError message={errors.category} className="mt-2" />
+                        </div>
+                        <div>
+                            <InputLabel htmlFor="edit_entry_date" value="Date" />
+                            <TextInput
+                                id="edit_entry_date"
+                                type="date"
+                                className="mt-1 block w-full"
+                                value={data.entry_date}
+                                onChange={(e) => setData('entry_date', e.target.value)}
+                                required
+                            />
+                            <InputError message={errors.entry_date} className="mt-2" />
+                        </div>
+                        <div>
+                            <InputLabel htmlFor="edit_description" value="Description" />
+                            <TextInput
+                                id="edit_description"
+                                className="mt-1 block w-full"
+                                value={data.description}
+                                onChange={(e) => setData('description', e.target.value)}
+                                required
+                            />
+                            <InputError message={errors.description} className="mt-2" />
+                        </div>
+                        <div className="flex gap-2 justify-end mt-6">
+                            <SecondaryButton type="button" onClick={() => { setEditingExpenseId(null); reset(); }}>
+                                Cancel
+                            </SecondaryButton>
+                            <PrimaryButton disabled={processing}>
+                                Save Changes
+                            </PrimaryButton>
+                        </div>
+                    </form>
+                </div>
+            </Modal>
+
+            {/* Rename Category Modal */}
+            <Modal show={isRenamingCategoryModalOpen} onClose={() => { setIsRenamingCategoryModalOpen(false); resetRename(); }}>
+                <div className="p-6">
+                    <h2 className="text-lg font-bold text-gray-900 dark:text-gray-100 mb-6 flex items-center gap-2">
+                        <Edit className="h-5 w-5 text-indigo-500" /> Rename Expense Category
+                    </h2>
+                    <form onSubmit={submitRenameCategory} className="space-y-4">
+                        <div>
+                            <InputLabel htmlFor="old_category" value="Select Category to Rename" />
+                            <select
+                                id="old_category"
+                                className="block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm h-11 mt-1"
+                                value={renameData.old_category}
+                                onChange={(e) => setRenameData('old_category', e.target.value)}
+                                required
+                            >
+                                {expenseCategories.map((cat: string) => <option key={cat} value={cat}>{cat}</option>)}
+                            </select>
+                            <InputError message={renameErrors.old_category} className="mt-2" />
+                        </div>
+                        <div>
+                            <InputLabel htmlFor="new_category" value="New Category Name" />
+                            <TextInput
+                                id="new_category"
+                                className="mt-1 block w-full h-11"
+                                value={renameData.new_category}
+                                onChange={(e) => setRenameData('new_category', e.target.value)}
+                                placeholder="Enter new name..."
+                                required
+                            />
+                            <InputError message={renameErrors.new_category} className="mt-2" />
+                        </div>
+                        <div className="flex gap-2 justify-end mt-6">
+                            <SecondaryButton type="button" onClick={() => { setIsRenamingCategoryModalOpen(false); resetRename(); }}>
+                                Cancel
+                            </SecondaryButton>
+                            <PrimaryButton disabled={renaming}>
+                                Save Rename
+                            </PrimaryButton>
+                        </div>
+                    </form>
+                </div>
+            </Modal>
         </AuthenticatedLayout>
     );
 }

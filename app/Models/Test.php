@@ -7,12 +7,13 @@ use App\Traits\Syncable;
 
 use App\Traits\Auditable;
 use App\Traits\HasLab;
+use App\Traits\TamperEvident;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 
 class Test extends Model
 {
-    use Syncable, SoftDeletes;
+    use Syncable, SoftDeletes, TamperEvident;
 
     use HasFactory, Auditable, HasLab;
 

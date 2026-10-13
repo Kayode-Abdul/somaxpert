@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { useState, useEffect, useCallback } from 'react';
 import {
     Cloud,
@@ -82,22 +82,32 @@ export default function DesktopWelcome() {
         else document.documentElement.classList.remove('dark');
     }, []);
 
+    // ─── Preload Login Page Component ────────────────────
+    useEffect(() => {
+        // Asynchronously preload Login chunk into browser cache
+        import('./Auth/Login');
+    }, []);
+
+    const skipSplash = useCallback(() => {
+        setFadeIn(false);
+        setTimeout(() => {
+            if (hasSeenOnboarding) {
+                setPhase('landing');
+            } else {
+                setPhase('onboarding');
+            }
+            setFadeIn(true);
+        }, 150);
+    }, [hasSeenOnboarding]);
+
     // ─── Splash auto‑advance ──────────────────────────────
     useEffect(() => {
         setFadeIn(true);
         const timer = setTimeout(() => {
-            setFadeIn(false);
-            setTimeout(() => {
-                if (hasSeenOnboarding) {
-                    setPhase('landing');
-                } else {
-                    setPhase('onboarding');
-                }
-                setFadeIn(true);
-            }, 400);
-        }, 3000);
+            skipSplash();
+        }, 800);
         return () => clearTimeout(timer);
-    }, []);
+    }, [skipSplash]);
 
     // ─── Slide navigation ─────────────────────────────────
     const goToSlide = useCallback(
@@ -108,7 +118,7 @@ export default function DesktopWelcome() {
             setTimeout(() => {
                 setSlideIndex(nextIndex);
                 setSlideAnimating(false);
-            }, 300);
+            }, 200);
         },
         [slideAnimating]
     );
@@ -133,7 +143,7 @@ export default function DesktopWelcome() {
         setTimeout(() => {
             setPhase('landing');
             setFadeIn(true);
-        }, 400);
+        }, 150);
     };
 
     // ═══════════════════════════════════════════════════════
@@ -143,7 +153,11 @@ export default function DesktopWelcome() {
         return (
             <>
                 <Head title="somaXpert — Loading" />
-                <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-gray-50 via-white to-[#3e8189]/5 dark:from-gray-950 dark:via-gray-900 dark:to-[#3e8189]/10 transition-colors duration-500">
+                <div 
+                    onClick={skipSplash}
+                    title="Click to skip"
+                    className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-gray-50 via-white to-[#3e8189]/5 dark:from-gray-950 dark:via-gray-900 dark:to-[#3e8189]/10 transition-colors duration-300 cursor-pointer select-none"
+                >
                     {/* Ambient glow */}
                     <div className="absolute inset-0 overflow-hidden pointer-events-none">
                         <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-[#3e8189]/15 dark:bg-[#51cbce]/10 rounded-full blur-[160px] animate-pulse" />
@@ -385,7 +399,7 @@ export default function DesktopWelcome() {
                         {/* Action Buttons */}
                         <div className="w-full flex flex-col gap-4">
                             <Link
-                                href={route('login')}
+                                href="/login"
                                 className="group relative flex items-center justify-center gap-2 w-full px-6 py-4 bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-sm font-bold rounded-xl overflow-hidden transition-all duration-300 hover:shadow-lg hover:shadow-gray-900/20 dark:hover:shadow-white/20 hover:scale-[1.02]"
                             >
                                 <div className="absolute inset-0 bg-gradient-to-r from-[#3e8189] to-[#51cbce] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
@@ -396,18 +410,20 @@ export default function DesktopWelcome() {
                             </Link>
 
                             {route().has('register') && (
-                                <Link
-                                    href={route('register')}
+                                <a
+                                    href="https://somaxpert.com/register"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
                                     className="flex items-center justify-center w-full px-6 py-3.5 text-sm font-bold text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl transition-all duration-200"
                                 >
                                     Register New Laboratory
-                                </Link>
+                                </a>
                             )}
                         </div>
 
                         {/* Version info */}
                         <div className="mt-8 text-[10px] text-gray-400 dark:text-gray-500 font-medium">
-                            Version 1.0.0 (Native Build)
+                            Version 1.9.0 (Native Build)
                         </div>
                     </div>
                 </div>

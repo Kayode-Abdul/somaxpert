@@ -90,6 +90,7 @@ class ProfileController extends Controller
             }
 
             $path = $request->file('logo')->store("lab/{$lab->slug}/logos", 'public');
+            \App\Services\FileEncryptionService::encryptStoredFile($path, 'public');
             $lab->update(['logo_path' => $path]);
         }
 

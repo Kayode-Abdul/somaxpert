@@ -34,6 +34,7 @@ interface Patient {
     doctor_id?: number | null;
     sex: string;
     phone?: string;
+    wallet_balance?: number | string;
 }
 
 interface Test {
@@ -58,6 +59,9 @@ interface Order {
     discount_type: 'amount' | 'percentage';
     test: Test;
     selected_subtests?: string[];
+    patient_type?: string;
+    hmo_id?: number | null;
+    hospital_id?: number | null;
 }
 
 export default function Edit({ 
@@ -92,6 +96,9 @@ export default function Edit({
 
     const { data, setData, put, processing, errors } = useForm({
         patient_id: patient.id.toString(),
+        patient_type: orders[0]?.patient_type || patient.patient_type,
+        hmo_id: (orders[0] as any)?.hmo_id?.toString() || patient.hmo_id?.toString() || '',
+        hmo_type: (orders[0] as any)?.hmo_type || patient.hmo_type || '',
         test_ids: orders.map(o => o.test_id),
         hospital_id: hospital?.id?.toString() || '',
         doctor_id: doctor?.id?.toString() || '',
@@ -108,6 +115,7 @@ export default function Edit({
             }
             return acc;
         }, {} as Record<number, string[]>),
+        use_wallet: false,
     });
 
     const [selectedTests, setSelectedTests] = useState<Test[]>(orders.map(o => o.test));
@@ -131,24 +139,41 @@ export default function Edit({
     useEffect(() => {
         let total = 0;
         selectedTests.forEach(test => {
+            const existingOrder = orders.find(o => o.test_id === test.id);
+            
             let price = 0;
-            switch (currentPatient.patient_type) {
-                case 'hmo':
-                    const specificHmoPrice = test.hmo_prices?.find(p => p.hmo_id?.toString() === currentPatient.hmo_id?.toString());
-                    price = specificHmoPrice ? parseFloat(specificHmoPrice.price) : (parseFloat(test.price_hmo) || parseFloat(test.price_walk_in));
-                    break;
-                case 'referred':
-                    const specificHospitalPrice = test.hospital_prices?.find(p => p.hospital_id.toString() === data.hospital_id);
-                    price = specificHospitalPrice ? parseFloat(specificHospitalPrice.price) : (parseFloat(test.price_doctor_referred) || parseFloat(test.price_walk_in));
-                    break;
-                default:
-                    price = parseFloat(test.price_walk_in);
+            if (test) {
+                const patientType = data.patient_type;
+                
+                let isVisitTypeChanged = false;
+                if (existingOrder) {
+                    isVisitTypeChanged = (existingOrder.patient_type !== patientType) || 
+                                         (existingOrder.hmo_id?.toString() !== data.hmo_id?.toString()) ||
+                                         (existingOrder.hospital_id?.toString() !== data.hospital_id?.toString());
+                }
+
+                if (existingOrder && !isVisitTypeChanged) {
+                    // Preserve the exact historical price they were charged if visit config hasn't changed
+                    price = parseFloat(existingOrder.price);
+                } else {
+                    // Calculate current market price based on current visit type/hospital
+                    if (patientType === 'hmo' && data.hmo_id) {
+                        const specificHmoPrice = test.hmo_prices?.find(p => p.hmo_id?.toString() === data.hmo_id?.toString());
+                        price = specificHmoPrice ? parseFloat(specificHmoPrice.price) : (parseFloat(test.price_hmo) || parseFloat(test.price_walk_in));
+                    } else if (patientType === 'referred' && data.hospital_id) {
+                        const specificHospitalPrice = test.hospital_prices?.find(p => p.hospital_id?.toString() === data.hospital_id?.toString());
+                        price = specificHospitalPrice ? parseFloat(specificHospitalPrice.price) : (parseFloat(test.price_doctor_referred) || parseFloat(test.price_walk_in));
+                    } else {
+                        price = parseFloat(test.price_walk_in);
+                    }
+                }
             }
             total += price;
         });
+
         setTotalPrice(total);
         setData('test_ids', selectedTests.map(t => t.id));
-    }, [selectedTests, data.hospital_id, currentPatient]);
+    }, [selectedTests, data.hospital_id, currentPatient, data.patient_type, data.hmo_id]);
 
     const addTest = () => {
         if (!selectedTestId) return;
@@ -195,7 +220,12 @@ export default function Edit({
         : parseFloat(data.discount || '0');
 
     const totalPayable = Math.max(0, totalPrice - discountValue);
-    const balanceDue = Math.max(0, totalPayable - parseFloat(data.amount_paid || '0'));
+    
+    const walletAvailable = parseFloat(currentPatient?.wallet_balance?.toString() || '0');
+    const walletToUse = data.use_wallet ? Math.min(walletAvailable, totalPayable) : 0;
+    const amountPaidNum = parseFloat(data.amount_paid || '0');
+    const balanceDue = Math.max(0, totalPayable - walletToUse - amountPaidNum);
+    const excessPayment = Math.max(0, amountPaidNum - (totalPayable - walletToUse));
 
     return (
         <AuthenticatedLayout
@@ -245,19 +275,70 @@ export default function Edit({
                                                         <option key={p.id} value={`${p.patient_id} - ${p.first_name} ${p.last_name}`} />
                                                     ))}
                                                 </datalist>
-                                                <p className="text-xs text-gray-500 mt-1">{currentPatient.patient_id} • {currentPatient.patient_type.toUpperCase()}</p>
+                                                <p className="text-xs text-gray-500 mt-1">{currentPatient.patient_id} • {(data.patient_type || currentPatient.patient_type).toUpperCase()}</p>
                                                 <InputError message={errors.patient_id} className="mt-2" />
+
+                                                <div className="mt-4">
+                                                    <InputLabel htmlFor="patient_type" value="Change Visit Type" />
+                                                    <select
+                                                        id="patient_type"
+                                                        className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm"
+                                                        value={data.patient_type || 'walk-in'}
+                                                        onChange={(e) => setData('patient_type', e.target.value)}
+                                                    >
+                                                        <option value="walk-in">Walk-in Patient</option>
+                                                        <option value="hmo">HMO Patient</option>
+                                                        <option value="referred">Doctor Referred Patient</option>
+                                                    </select>
+                                                </div>
                                             </div>
                                         ) : (
                                             <div>
                                                 <p className="text-sm font-bold text-indigo-600 dark:text-indigo-400">{patient.first_name} {patient.last_name}</p>
-                                                <p className="text-xs text-gray-500">{patient.patient_id} • {patient.patient_type.toUpperCase()}</p>
+                                                <p className="text-xs text-gray-500">{patient.patient_id} • {(orders[0]?.patient_type || patient.patient_type).toUpperCase()}</p>
                                             </div>
                                         )}
                                     </div>
                                 </div>
 
-                                {currentPatient.patient_type === 'referred' && (
+                                {(data.patient_type || currentPatient.patient_type) === 'hmo' && (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <InputLabel htmlFor="hmo_id" value="Select HMO *" />
+                                            <select
+                                                id="hmo_id"
+                                                className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 focus:ring-indigo-500 rounded-md shadow-sm text-sm"
+                                                value={data.hmo_id}
+                                                onChange={(e) => {
+                                                    const id = e.target.value;
+                                                    setData('hmo_id', id);
+                                                    const selectedHmo = hmos.find((h: any) => h.id.toString() === id);
+                                                    if (selectedHmo) {
+                                                        setData('hmo_type', selectedHmo.type || '');
+                                                    }
+                                                }}
+                                                required
+                                            >
+                                                <option value="">Select HMO...</option>
+                                                {hmos.map((h: any) => (
+                                                    <option key={h.id} value={h.id}>{h.name}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <InputLabel htmlFor="hmo_type" value="HMO Type" />
+                                            <TextInput
+                                                id="hmo_type"
+                                                className="mt-1 block w-full text-sm"
+                                                value={data.hmo_type}
+                                                onChange={(e) => setData('hmo_type', e.target.value)}
+                                                placeholder="e.g., NHIS, Private"
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+
+                                {(data.patient_type || currentPatient.patient_type) === 'referred' && (
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div>
                                             <InputLabel htmlFor="hospital_id" value="Hospital" />
@@ -418,6 +499,21 @@ export default function Edit({
                                         <span className="text-indigo-600">{currency}{totalPayable.toLocaleString()}</span>
                                     </div>
 
+                                    {(parseFloat(currentPatient?.wallet_balance?.toString() || '0') > 0) && (
+                                        <div className="flex items-center gap-2 p-3 bg-indigo-50 dark:bg-indigo-900/30 rounded-lg border border-indigo-100 dark:border-indigo-800">
+                                            <input
+                                                type="checkbox"
+                                                id="use_wallet"
+                                                className="rounded border-gray-300 text-indigo-600 shadow-sm focus:ring-indigo-500"
+                                                checked={data.use_wallet}
+                                                onChange={(e) => setData('use_wallet', e.target.checked)}
+                                            />
+                                            <label htmlFor="use_wallet" className="text-sm font-medium text-indigo-800 dark:text-indigo-300 cursor-pointer flex-1">
+                                                Use Wallet Balance ({currency}{parseFloat(currentPatient!.wallet_balance as string).toLocaleString()} available)
+                                            </label>
+                                        </div>
+                                    )}
+
                                     <div>
                                         <InputLabel htmlFor="amount_paid" value="Update Amount Paid" />
                                         <TextInput
@@ -434,6 +530,13 @@ export default function Edit({
                                         <div className="bg-red-50 dark:bg-red-900/20 p-3 rounded text-sm text-red-800 dark:text-red-400 flex justify-between items-center font-bold">
                                             <span>Remaining Balance:</span>
                                             <span>{currency}{balanceDue.toLocaleString()}</span>
+                                        </div>
+                                    )}
+
+                                    {excessPayment > 0 && (
+                                        <div className="bg-emerald-50 dark:bg-emerald-900/20 p-3 rounded text-sm text-emerald-800 dark:text-emerald-400 flex justify-between items-center font-bold">
+                                            <span>To be refunded to Wallet:</span>
+                                            <span>+{currency}{excessPayment.toLocaleString()}</span>
                                         </div>
                                     )}
                                 </div>

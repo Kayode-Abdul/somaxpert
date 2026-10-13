@@ -1,4 +1,5 @@
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, dialog, shell } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const http = require('http');
@@ -25,6 +26,7 @@ function copyFolderSync(from, to) {
 
 let mainWindow;
 let phpProcess;
+let scheduleProcess;
 let PORT = 8000;
 let serverReady = false;
 let timeoutId;
@@ -94,14 +96,31 @@ function startPhpServer() {
     }
 
     let phpCommand = 'php';
-    const binaryName = process.platform === 'win32' ? 'php.exe' : 'php';
-    let vendorPhpPath = path.join(__dirname, 'vendor', 'nativephp', 'electron', 'resources', 'js', 'resources', 'php', binaryName);
+    let vendorPhpPath;
+    
+    if (process.platform === 'win32') {
+        vendorPhpPath = path.join(__dirname, 'vendor', 'nativephp', 'php-bin', 'bin', 'win', 'x64', 'php.exe');
+    } else if (process.platform === 'darwin') {
+        const arch = process.arch === 'arm64' ? 'arm64' : 'x86';
+        // wait, let's check what the directory is called. I saw 'arm64' and 'x64'
+        const macArch = process.arch === 'arm64' ? 'arm64' : 'x64';
+        vendorPhpPath = path.join(__dirname, 'vendor', 'nativephp', 'php-bin', 'bin', 'mac', macArch, 'php');
+    } else {
+        vendorPhpPath = path.join(__dirname, 'vendor', 'nativephp', 'php-bin', 'bin', 'linux', process.arch, 'php');
+    }
     
     if (vendorPhpPath.includes('app.asar')) {
         vendorPhpPath = vendorPhpPath.replace('app.asar', 'app.asar.unpacked');
     }
     
     if (fs.existsSync(vendorPhpPath)) {
+        if (process.platform !== 'win32') {
+            try {
+                fs.chmodSync(vendorPhpPath, 0o755);
+            } catch (e) {
+                // Ignore if filesystem is read-only
+            }
+        }
         phpCommand = vendorPhpPath;
     }
 
@@ -126,24 +145,18 @@ function startPhpServer() {
 
     // Run migrations
     fs.appendFileSync(logPath, `Running database migrations...\n`);
-    try {
-        const migrateProcess = spawnSync(phpCommand, [artisanPath, 'migrate', '--force'], {
-            env,
-            cwd: __dirname,
-            timeout: 30000
-        });
-        fs.appendFileSync(logPath, `Migrations stdout: ${migrateProcess.stdout ? migrateProcess.stdout.toString() : ''}\n`);
-        fs.appendFileSync(logPath, `Migrations stderr: ${migrateProcess.stderr ? migrateProcess.stderr.toString() : ''}\n`);
-    } catch (e) {
-        fs.appendFileSync(logPath, `[ERROR] Migrations process failed: ${e.message}\n`);
-    }
+    // [REMOVED] We removed the spawnSync migration here because it runs on Windows cmd context 
+    // and might cause orphaned background locks. Migrations are now handled via NativeAppServiceProvider 
+    // and the DesktopWelcome route with explicit file locks.
 
     // Spawn PHP built-in server directly (bypasses artisan serve which loses env vars)
-    phpProcess = spawn(phpCommand, ['-S', `127.0.0.1:${PORT}`, '-t', path.join(__dirname, 'public'), 'server.php'], {
+    // We pass -d max_execution_time=1200 to prevent the massive initial data sync from crashing the 30-second built-in server limit
+    phpProcess = spawn(phpCommand, ['-d', 'max_execution_time=1200', '-S', `127.0.0.1:${PORT}`, '-t', path.join(__dirname, 'public'), 'server.php'], {
         detached: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         env,
-        cwd: __dirname
+        cwd: __dirname,
+        windowsHide: true
     });
 
     phpProcess.stdout.on('data', (data) => {
@@ -180,6 +193,81 @@ function startPhpServer() {
     });
 
     phpProcess.unref();
+
+    // Spawn Laravel Schedule Worker for Background Sync Engine
+    fs.appendFileSync(logPath, `Starting background schedule worker...\n`);
+    
+    // Instead of using 'schedule:run' which spawns its own unhidden subprocesses on Windows via proc_open,
+    // we use Node.js to directly run 'sync:run' every 60 seconds and enforce windowsHide: true
+    scheduleProcess = setInterval(() => {
+        const runProcess = spawn(phpCommand, [artisanPath, 'sync:run'], {
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: Object.assign({}, env, { PHP_BINARY: phpCommand }),
+            cwd: __dirname,
+            windowsHide: true
+        });
+
+        runProcess.stdout.on('data', (data) => {
+            fs.appendFileSync(logPath, `[SYNC_STDOUT] ${data.toString()}`);
+        });
+
+        runProcess.stderr.on('data', (data) => {
+            fs.appendFileSync(logPath, `[SYNC_STDERR] ${data.toString()}`);
+        });
+
+        runProcess.on('error', (err) => {
+            fs.appendFileSync(logPath, `[SYNC_ERROR] Failed to start sync process: ${err.message}\n`);
+        });
+
+        runProcess.unref();
+    }, 60000);
+
+    // Also run subscriptions check hourly
+    setInterval(() => {
+        const subProcess = spawn(phpCommand, [artisanPath, 'subscriptions:check-expiring'], {
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: Object.assign({}, env, { PHP_BINARY: phpCommand }),
+            cwd: __dirname,
+            windowsHide: true
+        });
+        subProcess.on('error', (err) => {
+            fs.appendFileSync(logPath, `[SUB_ERROR] Failed to start sub process: ${err.message}\n`);
+        });
+        subProcess.unref();
+    }, 3600000);
+
+    // Spawn Laravel Queue Worker for immediate background jobs
+    fs.appendFileSync(logPath, `Starting background queue worker...\n`);
+    const queueProcess = spawn(phpCommand, [artisanPath, 'queue:work', '--tries=1'], {
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: Object.assign({}, env, { PHP_BINARY: phpCommand }),
+        cwd: __dirname,
+        windowsHide: true
+    });
+
+    queueProcess.stdout.on('data', (data) => {
+        fs.appendFileSync(logPath, `[QUEUE_STDOUT] ${data.toString()}`);
+    });
+
+    queueProcess.stderr.on('data', (data) => {
+        fs.appendFileSync(logPath, `[QUEUE_STDERR] ${data.toString()}`);
+    });
+
+    queueProcess.on('error', (err) => {
+        fs.appendFileSync(logPath, `[QUEUE_ERROR] Failed to start queue process: ${err.message}\n`);
+    });
+
+    queueProcess.unref();
+    
+    // Attach to app quit scope
+    app.on('quit', () => {
+        if (queueProcess) {
+            try { process.kill(-queueProcess.pid); } catch(e) { queueProcess.kill(); }
+        }
+    });
 }
 
 function checkServerReady(callback) {
@@ -189,6 +277,7 @@ function checkServerReady(callback) {
         method: 'GET',
         path: '/'
     }, (response) => {
+        response.resume();
         serverReady = true;
         if (timeoutId) clearTimeout(timeoutId);
         callback(true);
@@ -217,6 +306,22 @@ function createWindow() {
 
     mainWindow.loadURL(`http://127.0.0.1:${PORT}/desktop-welcome`);
 
+    // Open external links in default system browser
+    mainWindow.webContents.on('will-navigate', (event, url) => {
+        if (!url.startsWith(`http://127.0.0.1:${PORT}`) && !url.startsWith(`http://localhost:${PORT}`)) {
+            event.preventDefault();
+            shell.openExternal(url);
+        }
+    });
+
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (!url.startsWith(`http://127.0.0.1:${PORT}`) && !url.startsWith(`http://localhost:${PORT}`)) {
+            shell.openExternal(url);
+            return { action: 'deny' };
+        }
+        return { action: 'allow' };
+    });
+
     // Toggle developer tools with Cmd+Shift+I (macOS) or Ctrl+Shift+I (Windows)
     mainWindow.webContents.on('before-input-event', (event, input) => {
         if ((input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i') {
@@ -230,22 +335,41 @@ function createWindow() {
     });
 }
 
-app.on('ready', () => {
+const gotTheLock = app.requestSingleInstanceLock();
+
+if (!gotTheLock) {
+    app.quit();
+} else {
+    app.on('second-instance', (event, commandLine, workingDirectory) => {
+        if (mainWindow) {
+            if (mainWindow.isMinimized()) mainWindow.restore();
+            mainWindow.focus();
+        }
+    });
+
+    app.on('ready', () => {
+    
+    // Check for updates silently in the background
+    autoUpdater.on('error', (err) => {
+        console.error('Auto-updater error:', err);
+    });
+    autoUpdater.checkForUpdatesAndNotify();
+
     getFreePort(8000, (freePort) => {
         PORT = freePort;
         startPhpServer();
         
-        // Set 60-second startup timeout
+        // Set 120-second startup timeout
         timeoutId = setTimeout(() => {
             if (!serverReady) {
                 dialog.showErrorBox(
                     'LIMS Startup Timeout',
-                    `The LIMS desktop background service took too long to respond (60 seconds timeout).\n\n` +
+                    `The LIMS desktop background service took too long to respond (120 seconds timeout).\n\n` +
                     `This usually happens if port ${PORT} is occupied by another application or if the PHP executable lacks necessary system dependencies (like Visual C++ Redistributable on Windows).`
                 );
                 app.quit();
             }
-        }, 60000);
+        }, 120000);
 
         checkServerReady(() => {
             createWindow();
@@ -267,4 +391,12 @@ app.on('quit', () => {
             phpProcess.kill();
         }
     }
+    if (scheduleProcess) {
+        try {
+            clearInterval(scheduleProcess);
+        } catch (e) {
+            // Ignore interval clear errors
+        }
+    }
 });
+}

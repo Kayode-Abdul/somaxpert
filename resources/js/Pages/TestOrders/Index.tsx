@@ -56,6 +56,7 @@ interface GroupedOrder {
     ordered_by_user: User;
     hospital?: { name: string } | null;
     doctor?: { name: string } | null;
+    patient_type?: string;
 }
 
 interface PaginatedOrders {
@@ -230,7 +231,7 @@ export default function Index({ auth, orders, filters }: PageProps<{
                                 </thead>
                                 <tbody className="divide-y dark:divide-gray-700">
                                     {orders.data.map((order) => (
-                                        <tr key={order.order_number} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors group">
+                                        <tr key={`${order.order_number}-${order.patient_id}`} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors group">
                                             <td className="px-6 py-4">
                                                 <div className="flex flex-col">
                                                     <Link href={route('test-orders.show-batch', order.order_number)}>
@@ -249,11 +250,18 @@ export default function Index({ auth, orders, filters }: PageProps<{
                                             </td>
                                             <td className="px-6 py-4">
                                                 <div className="flex flex-col">
-                                                    <Link href={route('patients.show', order.patient_id)} className="hover:underline cursor-pointer">
-                                                        <span className="font-black text-gray-800 dark:text-gray-200 hover:text-indigo-600 dark:hover:text-indigo-400">
-                                                            {order.patient?.first_name || 'Deleted'} {order.patient?.last_name || 'Patient'}
-                                                        </span>
-                                                    </Link>
+                                                    <div className="flex items-center gap-2">
+                                                        <Link href={route('patients.show', order.patient_id)} className="hover:underline cursor-pointer">
+                                                            <span className="font-black text-gray-800 dark:text-gray-200 hover:text-indigo-600 dark:hover:text-indigo-400">
+                                                                {order.patient?.first_name || 'Deleted'} {order.patient?.last_name || 'Patient'}
+                                                            </span>
+                                                        </Link>
+                                                        {order.patient_type && (
+                                                            <span className="px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
+                                                                {order.patient_type}
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                     <div className="flex flex-wrap gap-1 mt-1">
                                                         {order.tests.slice(0, 3).map((test, i) => (
                                                             <span key={i} className="text-[10px] bg-indigo-50 dark:bg-indigo-900/20 text-indigo-600 dark:text-indigo-400 px-1.5 py-0.5 rounded font-medium">
@@ -287,19 +295,29 @@ export default function Index({ auth, orders, filters }: PageProps<{
                                             <td className="px-6 py-4">
                                                 <div className="flex flex-col gap-1">
                                                     <div className="text-xs text-gray-900 dark:text-gray-100">
-                                                        <span className="font-bold">{currency}{parseFloat(order.total_price || '0').toLocaleString()}</span>
-                                                        {parseFloat(order.total_discount || '0') > 0 && (
-                                                            <span className="ml-1 text-green-600 text-[10px]">(-{currency}{parseFloat(order.total_discount || '0').toLocaleString()})
-                                                            </span>
+                                                        {parseFloat(order.total_discount || '0') > 0 ? (
+                                                            <>
+                                                                <span className="font-black text-gray-900 dark:text-gray-100">
+                                                                    {currency}{(parseFloat(order.total_price || '0') - parseFloat(order.total_discount || '0')).toLocaleString()}
+                                                                </span>
+                                                                <span className="line-through text-gray-400 text-[10px] ml-1.5">
+                                                                    {currency}{parseFloat(order.total_price || '0').toLocaleString()}
+                                                                </span>
+                                                                <span className="ml-1 text-emerald-600 font-bold text-[10px]">
+                                                                    (-{currency}{parseFloat(order.total_discount || '0').toLocaleString()})
+                                                                </span>
+                                                            </>
+                                                        ) : (
+                                                            <span className="font-bold">{currency}{parseFloat(order.total_price || '0').toLocaleString()}</span>
                                                         )}
                                                     </div>
                                                     <div className="flex items-center gap-2">
                                                         <span className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase ${getPaymentStatusColor(order.payment_status)}`}>
                                                             {order.payment_status.toUpperCase()}
                                                         </span>
-                                                        {(order.balance ?? 0) > 0 && (
+                                                        {(order.balance ?? (Math.max(0, (parseFloat(order.total_price || '0') - parseFloat(order.total_discount || '0')) - parseFloat(order.total_paid || '0')))) > 0 && (
                                                             <span className="text-[9px] font-bold text-red-500">
-                                                                Bal: {currency}{(order.balance ?? 0).toLocaleString()}
+                                                                Bal: {currency}{(order.balance ?? (Math.max(0, (parseFloat(order.total_price || '0') - parseFloat(order.total_discount || '0')) - parseFloat(order.total_paid || '0')))).toLocaleString()}
                                                             </span>
                                                         )}
                                                     </div>

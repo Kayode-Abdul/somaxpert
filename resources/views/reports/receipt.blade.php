@@ -70,7 +70,7 @@
         }
 
         .lab-name {
-            font-size: 15px;
+            font-size: 17px;
             font-weight: bold;
             text-align: center;
             text-transform: uppercase;
@@ -78,10 +78,11 @@
         }
 
         .lab-info {
-            font-size: 11px;
+            font-size: 13px;
             text-align: center;
             margin-bottom: 3mm;
             color: #000;
+            font-weight: bold;
         }
 
         .divider {
@@ -90,7 +91,7 @@
         }
 
         .title {
-            font-size: 13px;
+            font-size: 15px;
             font-weight: bold;
             text-align: center;
             text-transform: uppercase;
@@ -99,7 +100,7 @@
 
         .meta-table {
             width: 100%;
-            font-size: 11px;
+            font-size: 13px;
             margin-bottom: 2mm;
         }
 
@@ -115,11 +116,12 @@
 
         .meta-val {
             text-align: left;
+            font-weight: bold;
         }
 
         .item-table {
             width: 100%;
-            font-size: 11px;
+            font-size: 13px;
             border-collapse: collapse;
             margin: 2mm 0;
         }
@@ -129,14 +131,15 @@
             padding: 1mm 0;
             font-weight: bold;
             background: none;
-            font-size: 11px;
+            font-size: 13px;
             text-align: left;
         }
 
         .item-table td {
             padding: 1.5mm 0;
             border-bottom: 1px dotted #000;
-            font-size: 11px;
+            font-size: 13px;
+            font-weight: bold;
         }
 
         .text-right {
@@ -150,7 +153,7 @@
         .summary-container {
             width: 100%;
             margin-top: 2mm;
-            font-size: 11px;
+            font-size: 13px;
         }
 
         .summary-row {
@@ -167,10 +170,11 @@
         .summary-value {
             display: table-cell;
             text-align: right;
+            font-weight: bold;
         }
 
         .grand-total {
-            font-size: 12px;
+            font-size: 14px;
             font-weight: bold;
             border-top: 1px dashed #000;
             border-bottom: 1px dashed #000;
@@ -179,10 +183,11 @@
         }
 
         .footer-msg {
-            font-size: 10px;
+            font-size: 12px;
             text-align: center;
             margin-top: 4mm;
             color: #000;
+            font-weight: bold;
         }
 
         /* Print toolbar styles */
@@ -305,21 +310,13 @@
             </tr>
         </table>
 
-        <!-- Items Table -->
-        <table class="item-table">
-            <thead>
-                <tr>
-                    <th style="width: 100%;">Test Description</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach($orders as $order)
-                <tr>
-                    <td>{{ $order->test->test_name }}</td>
-                </tr>
-                @endforeach
-            </tbody>
-        </table>
+        <!-- Services/Tests Section (List all together comma-separated) -->
+        <div style="font-size: 13px; font-weight: bold; margin: 2mm 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 2mm 0;">
+            <div style="margin-bottom: 1mm;">Tests:</div>
+            <div style="font-family: 'Courier New', Courier, monospace; line-height: 1.4;">
+                {{ $orders->map(fn($o) => $o->test->test_name)->implode(', ') }}
+            </div>
+        </div>
 
         <!-- Summary -->
         <div class="summary-container">
@@ -376,7 +373,7 @@
         <!-- Footer Notes -->
         <div class="divider"></div>
         <div class="footer-msg">
-            {{ $orders->first()->notes ?? 'Thank you for choosing us.' }}<br>
+            {{ $orders->first()->notes ?? ('Thank you for choosing ' . ($lab->name ?? 'us') . '.') }}<br>
             <strong>Powered by  somaXpert</strong>
         </div>
     </div>

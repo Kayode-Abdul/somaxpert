@@ -48,7 +48,7 @@ class Lab extends Model
         'hidden_signature_departments' => 'array',
     ];
 
-    protected $appends = ['logo_url', 'header_url', 'footer_url', 'header_base64', 'footer_base64'];
+    protected $appends = ['logo_url', 'header_url', 'footer_url'];
     
     public function getHeaderBase64Attribute()
     {
@@ -80,7 +80,8 @@ class Lab extends Model
      */
     public function generateLicenseSignature()
     {
-        $payload = $this->id . '|' . ($this->expires_at ? $this->expires_at->timestamp : 'null');
+        $expiresStr = $this->expires_at ? $this->expires_at->format('Y-m-d H:i:s') : 'null';
+        $payload = $this->id . '|' . $expiresStr;
         return hash_hmac('sha256', $payload, config('app.key'));
     }
 
@@ -89,9 +90,18 @@ class Lab extends Model
      */
     public function isSignatureValid()
     {
-        // If there's no signature yet, and they're active, we might allow it
-        // but ideally we generate the signature during cloud sync.
+        // If there's no signature yet, auto-sign valid active unexpired subscription
         if (empty($this->license_signature)) {
+            if ($this->is_active && (!$this->expires_at || !$this->expires_at->isPast())) {
+                $sig = $this->generateLicenseSignature();
+                $this->license_signature = $sig;
+                try {
+                    \Illuminate\Support\Facades\DB::table('labs')
+                        ->where('id', $this->id)
+                        ->update(['license_signature' => $sig]);
+                } catch (\Throwable $e) {}
+                return true;
+            }
             return false;
         }
         

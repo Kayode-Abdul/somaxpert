@@ -7,12 +7,13 @@ use App\Traits\Syncable;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use App\Traits\TamperEvident;
 use App\Traits\Auditable;
 use App\Traits\HasLab;
 
 class Payment extends Model
 {
-    use Syncable, SoftDeletes;
+    use Syncable, SoftDeletes, TamperEvident;
 
     use HasFactory, Auditable, HasLab;
 

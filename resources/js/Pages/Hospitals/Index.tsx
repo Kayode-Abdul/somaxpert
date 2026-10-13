@@ -5,9 +5,10 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
-import { Search, Edit, Trash2, Building2, MapPin, Mail, Phone, Plus, CreditCard, Shield, ShieldOff } from 'lucide-react';
+import { Search, Edit, Trash2, Building2, MapPin, Mail, Phone, Plus, CreditCard, Shield, ShieldOff, Receipt } from 'lucide-react';
 import { FormEventHandler, useState } from 'react';
 import Pagination from '@/Components/Pagination';
+import EntityAccountDashboard from '@/Components/EntityAccountDashboard';
 
 interface Hospital {
     id: number;
@@ -29,6 +30,7 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
 
     const [isEditing, setIsEditing] = useState(false);
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
+    const [accountModalEntity, setAccountModalEntity] = useState<Hospital | null>(null);
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
@@ -46,7 +48,8 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
         }
     };
 
-    const handleEdit = (hospital: Hospital) => {
+    const handleEdit = (e: React.MouseEvent, hospital: Hospital) => {
+        e.stopPropagation();
         setIsEditing(true);
         clearErrors();
         setData({
@@ -63,13 +66,15 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
         router.get(route('hospitals.index'), { search: searchTerm }, { preserveState: true });
     };
 
-    const handleDelete = (hospital: Hospital) => {
+    const handleDelete = (e: React.MouseEvent, hospital: Hospital) => {
+        e.stopPropagation();
         if (confirm(`Are you sure you want to delete the hospital "${hospital.name}"?`)) {
             router.delete(route('hospitals.destroy', hospital.id));
         }
     };
 
-    const handleToggleBlock = (hospital: Hospital) => {
+    const handleToggleBlock = (e: React.MouseEvent, hospital: Hospital) => {
+        e.stopPropagation();
         const action = hospital.receipt_blocked ? 'unblock' : 'block';
         if (confirm(`Are you sure you want to ${action} ${hospital.name}? This will affect result access for all its patients.`)) {
             router.post(route('hospitals.toggle-receipt-block', hospital.id), {}, { preserveScroll: true });
@@ -183,6 +188,7 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                                         </div>
                                         <PrimaryButton type="submit">Search</PrimaryButton>
                                     </form>
+                                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400 italic">Tip: Click on a hospital row to view its financial account, doctors, and tests.</p>
                                 </div>
 
                                 <div className="overflow-x-auto">
@@ -197,13 +203,17 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                                         </thead>
                                         <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
                                             {hospitals.data.map((hospital) => (
-                                                <tr key={hospital.id} className={`hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors ${data.id === hospital.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : ''}`}>
+                                                <tr 
+                                                    key={hospital.id} 
+                                                    onClick={() => setAccountModalEntity(hospital)}
+                                                    className={`hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors cursor-pointer group ${data.id === hospital.id ? 'bg-indigo-50 dark:bg-indigo-900/20' : ''}`}
+                                                >
                                                     <td className="px-6 py-4 whitespace-nowrap">
                                                         <div className="flex items-center">
-                                                            <div className="h-8 w-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center mr-3">
+                                                            <div className="h-8 w-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center mr-3 group-hover:bg-indigo-200 transition-colors">
                                                                 <Building2 className="h-5 w-5 text-indigo-500" />
                                                             </div>
-                                                            <div className="text-sm font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                                                            <div className="text-sm font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2 group-hover:text-indigo-600 transition-colors">
                                                                 {hospital.name}
                                                                 {hospital.receipt_blocked && (
                                                                     <span className="px-2 py-0.5 bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400 text-[10px] font-bold rounded-full border border-red-200 dark:border-red-800">
@@ -228,18 +238,22 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                                                         <div className="flex space-x-3">
-                                                            <a href={route('hospitals.account', hospital.id)} className="text-emerald-600 hover:text-emerald-900 dark:hover:text-emerald-400" title="Financial Account">
-                                                                <CreditCard className="h-5 w-5" />
-                                                            </a>
-                                                            <button onClick={() => handleEdit(hospital)} className="text-indigo-600 hover:text-indigo-900 dark:hover:text-indigo-400">
+                                                            <button 
+                                                                onClick={(e) => { e.stopPropagation(); setAccountModalEntity(hospital); }} 
+                                                                className="text-emerald-600 hover:text-emerald-900 dark:hover:text-emerald-400 flex items-center" 
+                                                                title="Financial Account"
+                                                            >
+                                                                <Receipt className="h-5 w-5" />
+                                                            </button>
+                                                            <button onClick={(e) => handleEdit(e, hospital)} className="text-indigo-600 hover:text-indigo-900 dark:hover:text-indigo-400">
                                                                 <Edit className="h-5 w-5" />
                                                             </button>
-                                                            <button onClick={() => handleDelete(hospital)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400">
+                                                            <button onClick={(e) => handleDelete(e, hospital)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400">
                                                                 <Trash2 className="h-5 w-5" />
                                                             </button>
                                                             {auth?.user?.is_super_admin || auth?.user?.permissions?.includes('admin') || auth?.user?.role === 'admin' ? (
                                                                 <button 
-                                                                    onClick={() => handleToggleBlock(hospital)} 
+                                                                    onClick={(e) => handleToggleBlock(e, hospital)} 
                                                                     className={hospital.receipt_blocked ? "text-red-500 hover:text-red-700" : "text-gray-400 hover:text-gray-600"}
                                                                     title={hospital.receipt_blocked ? "Unblock Hospital" : "Block Hospital"}
                                                                 >
@@ -269,6 +283,15 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                     </div>
                 </div>
             </div>
+
+            <EntityAccountDashboard
+                show={!!accountModalEntity}
+                onClose={() => setAccountModalEntity(null)}
+                entityId={accountModalEntity?.id || null}
+                entityType="hospital"
+                entityName={accountModalEntity?.name || ''}
+                currency={auth?.user?.lab?.currency || '₦'}
+            />
         </AuthenticatedLayout>
     );
 }

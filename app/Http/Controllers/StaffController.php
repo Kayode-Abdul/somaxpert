@@ -100,6 +100,7 @@ class StaffController extends Controller
 
         if ($request->hasFile('signature')) {
             $signature_path = $request->file('signature')->store("lab/{$lab->slug}/signatures", 'public');
+            \App\Services\FileEncryptionService::encryptStoredFile($signature_path, 'public');
         }
 
         $user = User::withoutEvents(function () use ($request, $lab, $signature_path) {
@@ -181,6 +182,7 @@ class StaffController extends Controller
 
             $lab = auth()->user()->lab;
             $path = $request->file('signature')->store("lab/{$lab->slug}/signatures", 'public');
+            \App\Services\FileEncryptionService::encryptStoredFile($path, 'public');
             $data['signature_path'] = $path;
         }
 
@@ -206,6 +208,7 @@ class StaffController extends Controller
 
         $lab = auth()->user()->lab;
         $path = $request->file('signature')->store("lab/{$lab->slug}/signatures", 'public');
+        \App\Services\FileEncryptionService::encryptStoredFile($path, 'public');
         $staff->update(['signature_path' => $path]);
 
         return redirect()->back()
