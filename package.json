@@ -14,6 +14,8 @@
         "desktop:build": "electron-builder",
         "desktop:installer": "bash build_desktop.sh",
         "desktop:installer:mac": "bash build_desktop.sh mac",
+        "desktop:installer:mac:arm64": "bash build_desktop.sh mac-arm64",
+        "desktop:installer:mac:x64": "bash build_desktop.sh mac-x64",
         "desktop:installer:win": "bash build_desktop.sh win"
     },
     "devDependencies": {
@@ -75,6 +77,7 @@
             "!public/hot.*",
             "!public/downloads{,/**/*}",
             "!public/builds{,/**/*}",
+            "!public/pdfs{,/**/*}",
             "!public/test*.php",
             "!public/hello.php",
             "!public/storage{,/**/*}",
@@ -127,7 +130,7 @@
         "mac": {
             "category": "public.app-category.medical",
             "icon": "build/icon.icns",
-            "artifactName": "somaXpert-${version}-mac.dmg",
+            "artifactName": "somaXpert-${version}-mac-${arch}.${ext}",
             "hardenedRuntime": true,
             "gatekeeperAssess": false,
             "entitlements": "build/entitlements.mac.plist",
@@ -154,6 +157,7 @@
         "dmg": {
             "title": "somaXpert ${version}",
             "icon": "build/icon.icns",
+            "format": "UDZO",
             "background": null,
             "contents": [
                 {

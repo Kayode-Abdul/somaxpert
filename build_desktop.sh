@@ -14,7 +14,7 @@ unset APP_PACKAGES_CACHE APP_SERVICES_CACHE APP_CONFIG_CACHE APP_ROUTES_CACHE AP
 unset DESKTOP_INGEST_TOKEN
 export APP_ENV="${APP_ENV:-local}"
 
-TARGET="${1:-mac}"   # mac | win | all
+TARGET="${1:-mac}"   # mac | mac-arm64 | mac-x64 | win | all
 PHP_VERSION="8.3"
 BIN_DIR="vendor/nativephp/php-bin/bin"
 
@@ -133,10 +133,14 @@ verify_production_autoload() {
 
 verify_packaged_app() {
   local app_dir="$1"
+  local arch="$2"
   local termwind="$app_dir/Contents/Resources/app/vendor/nunomaduro/termwind/src/Functions.php"
   local nativephp="$app_dir/Contents/Resources/app/vendor/nativephp/electron/src/ElectronServiceProvider.php"
   local manifest="$app_dir/Contents/Resources/app/public/build/manifest.json"
   local icon="$app_dir/Contents/Resources/icon.icns"
+  local php_bin="$app_dir/Contents/Resources/php/php"
+  local expected_mach="x86_64"
+  [ "$arch" = "arm64" ] && expected_mach="arm64"
   if [ ! -f "$termwind" ]; then
     echo "ERROR: Packaged app missing termwind: $termwind"
     exit 1
@@ -157,15 +161,16 @@ verify_packaged_app() {
     echo "ERROR: Packaged app missing icon.icns"
     exit 1
   fi
-  echo "Packaged app verified: termwind + NativePHP provider + Vite + icon"
+  if [ ! -x "$php_bin" ]; then
+    echo "ERROR: Packaged app missing executable PHP binary: $php_bin"
+    exit 1
+  fi
+  if ! file "$php_bin" | grep -q "$expected_mach"; then
+    echo "ERROR: Packaged PHP binary arch mismatch (expected $expected_mach): $(file "$php_bin")"
+    exit 1
+  fi
+  echo "Packaged app verified ($arch): termwind + NativePHP provider + Vite + icon + PHP ($expected_mach)"
 }
-
-ARCH="$(uname -m)"
-if [ "$ARCH" = "arm64" ]; then
-  MAC_ARCH="arm64"
-else
-  MAC_ARCH="x64"
-fi
 
 echo "Step 0: Clean previous installers..."
 rm -rf dist
@@ -187,17 +192,25 @@ npm run build
 echo "Step 3: Unpack PHP runtime for target(s)..."
 case "$TARGET" in
   mac)
-    unpack_php mac "$MAC_ARCH"
+    unpack_php mac arm64
+    unpack_php mac x64
+    ;;
+  mac-arm64)
+    unpack_php mac arm64
+    ;;
+  mac-x64)
+    unpack_php mac x64
     ;;
   win)
     unpack_php win x64
     ;;
   all)
-    unpack_php mac "$MAC_ARCH"
+    unpack_php mac arm64
+    unpack_php mac x64
     unpack_php win x64
     ;;
   *)
-    echo "Usage: $0 [mac|win|all]"
+    echo "Usage: $0 [mac|mac-arm64|mac-x64|win|all]"
     exit 1
     ;;
 esac
@@ -206,26 +219,30 @@ echo "Step 4: Production Composer install (--no-dev, optimized)..."
 composer install --no-dev --optimize-autoloader --no-interaction
 verify_production_autoload
 
-build_mac() {
-  echo "Step 5: Build macOS installer (${MAC_ARCH})..."
+build_mac_arch() {
+  local arch="$1"
   local app="dist/mac/somaXpert.app"
+  [ "$arch" = "arm64" ] && app="dist/mac-arm64/somaXpert.app"
+  echo "Step 5: Build macOS installer (${arch})..."
   # Prefer DMG; if disk is too tight for hdiutil convert, fall back to zip.
-  if ! CSC_IDENTITY_AUTO_DISCOVERY=false npm run desktop:build -- --mac --"$MAC_ARCH" -c.mac.target=dmg; then
+  if ! CSC_IDENTITY_AUTO_DISCOVERY=false npm run desktop:build -- --mac --"$arch" -c.mac.target=dmg; then
     echo "DMG failed (often low disk). Building zip installer instead..."
-    if [ ! -d "$app" ] && [ ! -d "dist/mac-arm64/somaXpert.app" ]; then
-      CSC_IDENTITY_AUTO_DISCOVERY=false npm run desktop:build -- --mac --"$MAC_ARCH" -c.mac.target=dir
+    if [ ! -d "$app" ]; then
+      CSC_IDENTITY_AUTO_DISCOVERY=false npm run desktop:build -- --mac --"$arch" -c.mac.target=dir
     fi
   fi
-  if [ "$MAC_ARCH" = "arm64" ] && [ -d "dist/mac-arm64/somaXpert.app" ]; then
-    app="dist/mac-arm64/somaXpert.app"
+  verify_packaged_app "$app" "$arch"
+  if ! ls dist/somaXpert-*-mac-"$arch".dmg >/dev/null 2>&1; then
+    echo "Creating zip installer from .app ($arch)..."
+    ditto -c -k --sequesterRsrc --keepParent "$app" "dist/somaXpert-$(node -p "require('./package.json').version")-mac-${arch}.zip"
   fi
-  verify_packaged_app "$app"
-  if [ ! -f dist/somaXpert-*-mac.dmg ]; then
-    echo "Creating zip installer from .app..."
-    ditto -c -k --sequesterRsrc --keepParent "$app" "dist/somaXpert-$(node -p "require('./package.json').version")-mac.zip"
-  fi
-  echo "Keeping installer artifact(s); removing unpacked app to free disk..."
+  echo "Keeping installer artifact(s) for ${arch}; removing unpacked app to free disk..."
   rm -rf dist/mac dist/mac-arm64 dist/mac-unpacked dist/mac-arm64-unpacked
+}
+
+build_mac() {
+  build_mac_arch arm64
+  build_mac_arch x64
 }
 
 build_win() {
@@ -237,6 +254,8 @@ build_win() {
 
 case "$TARGET" in
   mac) build_mac ;;
+  mac-arm64) build_mac_arch arm64 ;;
+  mac-x64) build_mac_arch x64 ;;
   win) build_win ;;
   all)
     build_mac
