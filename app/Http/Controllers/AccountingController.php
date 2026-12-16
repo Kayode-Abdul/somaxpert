@@ -267,133 +267,82 @@ class AccountingController extends Controller
         ]);
     }
 
-    public function storeExpense(Request $request)
-    {
-        $this->authorize('expenses.manage');
-
-        $validated = $request->validate([
-            'amount' => 'required|numeric|min:0',
-            'category' => 'required|string|max:255',
-            'description' => 'required|string|max:500',
-            'entry_date' => 'required|date',
-        ]);
-
-        Expense::create([
-            ...$validated,
-            'lab_id' => auth()->user()->lab_id,
-            'created_by' => auth()->id(),
-        ]);
-
-        return redirect()->back()->with('success', 'Expense recorded successfully.');
-    }
-
     public function exportSourcePdf(Request $request)
     {
         $this->authorize('accounting.view');
-        $labId = auth()->user()->lab_id;
-        $sourceType = $request->source_type;
-        $sourceName = $request->source_name;
-        $startDate = $request->get('start_date');
-        $endDate = $request->get('end_date');
 
-        $paymentStatus = $request->get('payment_status', 'All');
+        $payload = $this->buildSourceAnalysisPdf($request);
+        $filename = Str::slug($payload['source_name'] . '_invoice', '_') . '.pdf';
 
-        $query = TestOrder::where('test_orders.lab_id', $labId)
-            ->join('patients', 'test_orders.patient_id', '=', 'patients.id')
-            ->leftJoin('hospitals', 'test_orders.hospital_id', '=', 'hospitals.id')
-            ->leftJoin('doctors', 'test_orders.doctor_id', '=', 'doctors.id')
-            ->leftJoin('hmos', DB::raw('COALESCE(test_orders.hmo_id, patients.hmo_id)'), '=', 'hmos.id')
-            ->whereHas('payments', function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('payment_date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
-            })
-            ->select('test_orders.*')
-            ->with(['patient', 'test', 'hospital', 'doctor']);
-
-        if ($paymentStatus === 'No Payment') {
-            $query->where('test_orders.amount_paid', '=', 0);
-        } elseif ($paymentStatus === 'Part Payment') {
-            $query->where('test_orders.amount_paid', '>', 0)
-                  ->whereRaw('test_orders.amount_paid < (test_orders.price - COALESCE(test_orders.discount, 0))');
-        } elseif ($paymentStatus === 'Full Payment') {
-            $query->whereRaw('test_orders.amount_paid >= (test_orders.price - COALESCE(test_orders.discount, 0))');
-        }
-
-        if ($sourceType === 'Hospital') {
-            $query->where(function($q) use ($sourceName) {
-                $q->where('hospitals.name', $sourceName)
-                  ->where(function($q2) {
-                      $q2->where('test_orders.patient_type', 'referred')
-                         ->orWhereNull('test_orders.patient_type');
-                  });
-            });
-        } elseif ($sourceType === 'Doctor') {
-            $query->where(function($q) use ($sourceName) {
-                $q->where('doctors.name', $sourceName)
-                  ->where(function($q2) {
-                      $q2->where('test_orders.patient_type', 'referred')
-                         ->orWhereNull('test_orders.patient_type');
-                  });
-            });
-        } elseif ($sourceType === 'HMO') {
-            $query->where(function($q) use ($sourceName) {
-                $q->where('hmos.name', $sourceName)
-                  ->where(function($q2) {
-                      $q2->where('test_orders.patient_type', 'hmo')
-                         ->orWhereNull('test_orders.patient_type');
-                  });
-            });
-        } else {
-            $query->where(function($q) {
-                $q->where('test_orders.patient_type', 'walk-in')
-                  ->orWhere(function($q2) {
-                      $q2->whereNull('test_orders.patient_type')
-                         ->whereNull('test_orders.hospital_id')
-                         ->whereNull('test_orders.doctor_id')
-                         ->whereNull('patients.hmo_id');
-                  });
-            });
-        }
-
-        $orders = $query->distinct('test_orders.id')->get();
-
-        foreach ($orders as $order) {
-            $order->period_payments = DB::table('payments')
-                ->where('test_order_id', $order->id)
-                ->whereNull('deleted_at')
-                ->whereBetween('payment_date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])
-                ->sum('amount_paid');
-        }
-
-        $lab = auth()->user()->lab;
-        
-        // Use trait for images if available or use manual base64 conversion
-        if (method_exists($this, 'imageToBase64')) {
-            $lab->header_base64 = $this->imageToBase64($lab->header_image_path);
-        }
-
-        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.accounting_source', [
-            'orders' => $orders,
-            'lab' => $lab,
-            'sourceName' => $sourceName,
-            'sourceType' => $sourceType,
-            'startDate' => $startDate,
-            'endDate' => $endDate
-        ]);
-
-        $filename = Str::slug($sourceName . '_analysis', '_') . '.pdf';
-        return $pdf->download($filename);
+        return $payload['pdf']->download($filename);
     }
 
-    public function getSourcePatients(Request $request)
+    /**
+     * Build a public zip of the source analysis PDF for WhatsApp sharing.
+     */
+    public function shareSourceZip(Request $request)
     {
         $this->authorize('accounting.view');
+
+        $payload = $this->buildSourceAnalysisPdf($request);
+        $sourceName = $payload['source_name'];
+        $startDate = $payload['start_date'];
+        $endDate = $payload['end_date'];
+
+        $base = Str::slug($sourceName . '_invoice_' . $startDate . '_' . $endDate, '_') ?: 'invoice';
+        $pdfName = $base . '.pdf';
+        $zipName = $base . '.zip';
+
+        try {
+            $zipPath = \App\Support\PublicSharePath::path($zipName, 'pdfs');
+        } catch (\Throwable $e) {
+            return response()->json(['error' => 'Unable to create pdfs directory.'], 500);
+        }
+
+        if (is_file($zipPath)) {
+            @unlink($zipPath);
+        }
+
+        $zip = new \ZipArchive();
+        if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            return response()->json(['error' => 'Failed to create zip archive.'], 500);
+        }
+
+        $zip->addFromString($pdfName, $payload['pdf']->output());
+        $zip->close();
+
+        $laravelMirror = public_path('pdfs' . DIRECTORY_SEPARATOR . $zipName);
+        if ($laravelMirror !== $zipPath) {
+            @copy($zipPath, $laravelMirror);
+        }
+
+        return response()->json([
+            'url' => \App\Support\PublicSharePath::url($zipName, 'pdfs'),
+            'file_name' => $zipName,
+            'pdf_name' => $pdfName,
+            'source_name' => $sourceName,
+            'source_type' => $payload['source_type'],
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'lab_name' => $payload['lab']->name ?? 'Laboratory',
+        ]);
+    }
+
+    /**
+     * Single source-of-truth query for on-screen ledger, print, PDF, and WhatsApp.
+     * Must stay identical so amounts/balances cannot diverge.
+     *
+     * @return \Illuminate\Support\Collection<int, TestOrder>
+     */
+    private function resolveSourceOrders(Request $request)
+    {
         $labId = auth()->user()->lab_id;
-        $sourceType = $request->source_type;
-        $sourceName = $request->source_name;
+        $sourceType = (string) $request->get('source_type', '');
+        $sourceName = (string) $request->get('source_name', '');
         $startDate = $request->get('start_date');
         $endDate = $request->get('end_date');
-
         $paymentStatus = $request->get('payment_status', 'All');
+        $fetchAll = $request->boolean('fetch_all');
 
         $query = TestOrder::where('test_orders.lab_id', $labId)
             ->join('patients', 'test_orders.patient_id', '=', 'patients.id')
@@ -403,11 +352,13 @@ class AccountingController extends Controller
             ->select('test_orders.*')
             ->with(['patient', 'test', 'hospital', 'doctor']);
 
-        if ($request->boolean('fetch_all')) {
+        // fetch_all=1 → orders placed in period (hospital search / after batch pay)
+        // otherwise → orders with payment activity in period (Income-by-Source drilldown)
+        if ($fetchAll) {
             if ($startDate && $endDate) {
                 $query->whereBetween('test_orders.ordered_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
             }
-        } else {
+        } elseif ($startDate && $endDate) {
             $query->whereHas('payments', function ($q) use ($startDate, $endDate) {
                 $q->whereBetween('payment_date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
             });
@@ -423,34 +374,33 @@ class AccountingController extends Controller
         }
 
         if ($sourceType === 'Hospital') {
-            $query->where(function($q) use ($sourceName) {
+            $query->where(function ($q) use ($sourceName) {
                 $q->where('hospitals.name', $sourceName)
-                  ->where(function($q2) {
+                  ->where(function ($q2) {
                       $q2->where('test_orders.patient_type', 'referred')
                          ->orWhereNull('test_orders.patient_type');
                   });
             });
         } elseif ($sourceType === 'Doctor') {
-            $query->where(function($q) use ($sourceName) {
+            $query->where(function ($q) use ($sourceName) {
                 $q->where('doctors.name', $sourceName)
-                  ->where(function($q2) {
+                  ->where(function ($q2) {
                       $q2->where('test_orders.patient_type', 'referred')
                          ->orWhereNull('test_orders.patient_type');
                   });
             });
         } elseif ($sourceType === 'HMO') {
-            $query->where(function($q) use ($sourceName) {
+            $query->where(function ($q) use ($sourceName) {
                 $q->where('hmos.name', $sourceName)
-                  ->where(function($q2) {
+                  ->where(function ($q2) {
                       $q2->where('test_orders.patient_type', 'hmo')
                          ->orWhereNull('test_orders.patient_type');
                   });
             });
         } else {
-            // Walk-in
-            $query->where(function($q) {
+            $query->where(function ($q) {
                 $q->where('test_orders.patient_type', 'walk-in')
-                  ->orWhere(function($q2) {
+                  ->orWhere(function ($q2) {
                       $q2->whereNull('test_orders.patient_type')
                          ->whereNull('test_orders.hospital_id')
                          ->whereNull('test_orders.doctor_id')
@@ -459,18 +409,69 @@ class AccountingController extends Controller
             });
         }
 
-        $orders = $query->distinct('test_orders.id')->get();
+        // Prefer unique ids over DISTINCT (join-safe across MySQL/SQLite).
+        $orders = $query->orderBy('test_orders.ordered_at')->get()->unique('id')->values();
 
-        // Add period-specific payment amount to each order for the UI to show why it matches
+        $periodStart = $startDate ? ($startDate . ' 00:00:00') : null;
+        $periodEnd = $endDate ? ($endDate . ' 23:59:59') : null;
+
         foreach ($orders as $order) {
-            $order->period_payments = DB::table('payments')
+            $payQuery = DB::table('payments')
                 ->where('test_order_id', $order->id)
-                ->whereNull('deleted_at')
-                ->whereBetween('payment_date', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])
-                ->sum('amount_paid');
+                ->whereNull('deleted_at');
+            if ($periodStart && $periodEnd) {
+                $payQuery->whereBetween('payment_date', [$periodStart, $periodEnd]);
+            }
+            $order->period_payments = (float) $payQuery->sum('amount_paid');
         }
 
-        return response()->json($orders);
+        return $orders;
+    }
+
+    /**
+     * Shared DomPDF builder for source analysis download + WhatsApp share.
+     * Uses the same order set as the on-screen ledger / print.
+     *
+     * @return array{pdf: \Barryvdh\DomPDF\PDF, lab: mixed, source_name: string, source_type: string, start_date: string, end_date: string}
+     */
+    private function buildSourceAnalysisPdf(Request $request): array
+    {
+        $sourceType = (string) $request->get('source_type', '');
+        $sourceName = (string) $request->get('source_name', '');
+        $startDate = $request->get('start_date');
+        $endDate = $request->get('end_date');
+
+        $orders = $this->resolveSourceOrders($request);
+
+        $lab = auth()->user()->lab;
+        if (method_exists($this, 'imageToBase64')) {
+            $lab->header_base64 = $this->imageToBase64($lab->header_image_path);
+        }
+
+        $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.accounting_source', [
+            'orders' => $orders,
+            'lab' => $lab,
+            'sourceName' => $sourceName,
+            'sourceType' => $sourceType,
+            'startDate' => $startDate,
+            'endDate' => $endDate,
+        ]);
+
+        return [
+            'pdf' => $pdf,
+            'lab' => $lab,
+            'source_name' => $sourceName,
+            'source_type' => $sourceType,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+        ];
+    }
+
+    public function getSourcePatients(Request $request)
+    {
+        $this->authorize('accounting.view');
+
+        return response()->json($this->resolveSourceOrders($request));
     }
 
     public function batchPaySource(Request $request)
@@ -664,48 +665,4 @@ class AccountingController extends Controller
         return back()->with('success', "Applied {$validated['discount_percentage']}% discount to {$count} unpaid/partially paid orders from {$sourceName}.");
     }
 
-    public function updateExpense(Request $request, Expense $expense)
-    {
-        $this->authorize('expenses.manage');
-
-        $validated = $request->validate([
-            'amount' => 'required|numeric|min:0',
-            'category' => 'required|string|max:255',
-            'description' => 'required|string|max:500',
-            'entry_date' => 'required|date',
-        ]);
-
-        $expense->update($validated);
-
-        return redirect()->back()->with('success', 'Expense updated successfully.');
-    }
-
-    public function renameExpenseCategory(Request $request)
-    {
-        $this->authorize('expenses.manage');
-
-        $validated = $request->validate([
-            'old_category' => 'required|string',
-            'new_category' => 'required|string|max:255',
-        ]);
-
-        $expenses = Expense::where('lab_id', auth()->user()->lab_id)
-            ->where('category', $validated['old_category'])
-            ->get();
-            
-        foreach ($expenses as $expense) {
-            $expense->update(['category' => $validated['new_category']]);
-        }
-
-        return redirect()->back()->with('success', "Category renamed from {$validated['old_category']} to {$validated['new_category']}.");
-    }
-
-    public function destroyExpense(Expense $expense)
-    {
-        $this->authorize('expenses.manage');
-
-        $expense->delete();
-
-        return redirect()->back()->with('success', 'Expense record deleted successfully.');
-    }
 }

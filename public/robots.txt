@@ -1,2 +1,27 @@
+# somaXpert — public marketing surface only
 User-agent: *
-Disallow:
+Allow: /
+Allow: /downloads/
+Disallow: /dashboard
+Disallow: /patients
+Disallow: /test-orders
+Disallow: /test-results
+Disallow: /payments
+Disallow: /accounting
+Disallow: /staff
+Disallow: /hospitals
+Disallow: /lab
+Disallow: /profile
+Disallow: /settings
+Disallow: /api/
+Disallow: /sanctum/
+Disallow: /sync
+Disallow: /desktop-welcome
+Disallow: /login
+Disallow: /register
+Disallow: /forgot-password
+Disallow: /reset-password
+Disallow: /verify-email
+Disallow: /purchase-key
+
+Sitemap: https://somaxpert.com/sitemap.xml

@@ -26,8 +26,10 @@ class StoreTestOrderRequest extends FormRequest
             'patient_type' => 'required|in:walk-in,hmo,referred',
             'hmo_id' => 'nullable|exists:hmos,id',
             'hmo_type' => 'nullable|string|max:255',
-            'test_ids' => 'required|array|min:1',
+            'test_ids' => 'nullable|array',
             'test_ids.*' => 'exists:tests,id',
+            'package_ids' => 'nullable|array',
+            'package_ids.*' => 'exists:lab_packages,id',
             'hospital_id' => 'nullable|exists:hospitals,id',
             'doctor_id' => 'nullable|exists:doctors,id',
             'price' => 'required|numeric|min:0',
@@ -39,5 +41,16 @@ class StoreTestOrderRequest extends FormRequest
             'sample_type' => 'nullable|string|max:255',
             'subtest_selections' => 'nullable|array',
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            $testIds = $this->input('test_ids', []);
+            $packageIds = $this->input('package_ids', []);
+            if (empty($testIds) && empty($packageIds)) {
+                $validator->errors()->add('test_ids', 'Select at least one test or package.');
+            }
+        });
     }
 }

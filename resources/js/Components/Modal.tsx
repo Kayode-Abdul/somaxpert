@@ -66,6 +66,7 @@ export default function Modal({
                 >
                     <DialogPanel
                         className={`mb-6 transform overflow-y-auto max-h-[90vh] rounded-lg bg-white shadow-xl transition-all sm:mx-auto sm:w-full dark:bg-gray-800 ${maxWidthClass}`}
+                        aria-modal="true"
                     >
                         {children}
                     </DialogPanel>

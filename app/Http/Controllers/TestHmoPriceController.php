@@ -9,7 +9,9 @@ class TestHmoPriceController extends Controller
 {
     public function index(Request $request)
     {
-        $this->authorize('hmos.manage');
+        if (!auth()->user()->can('hmos.manage') && !auth()->user()->can('catalog.manage')) {
+            abort(403, 'Unauthorized.');
+        }
         $prices = TestHmoPrice::with(['test', 'hmo'])
             ->when($request->test_id, function ($query, $testId) {
                 $query->where('test_id', $testId);
@@ -26,7 +28,9 @@ class TestHmoPriceController extends Controller
 
     public function store(Request $request)
     {
-        $this->authorize('hmos.manage');
+        if (!auth()->user()->can('hmos.manage') && !auth()->user()->can('catalog.manage')) {
+            abort(403, 'Unauthorized.');
+        }
         $validated = $request->validate([
             'test_id' => 'required|exists:tests,id',
             'hmo_id' => 'required|exists:hmos,id',
@@ -51,7 +55,9 @@ class TestHmoPriceController extends Controller
 
     public function destroy(TestHmoPrice $testHmoPrice)
     {
-        $this->authorize('hmos.manage');
+        if (!auth()->user()->can('hmos.manage') && !auth()->user()->can('catalog.manage')) {
+            abort(403, 'Unauthorized.');
+        }
         $testHmoPrice->delete();
 
         return response()->json(['success' => true]);

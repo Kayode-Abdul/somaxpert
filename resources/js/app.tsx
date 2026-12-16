@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 
 import ErrorBoundary from './Components/ErrorBoundary';
 
-const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
+const appName = import.meta.env.VITE_APP_NAME || 'somaXpert';
 
 createInertiaApp({
     title: (title) => `${title} - ${appName}`,

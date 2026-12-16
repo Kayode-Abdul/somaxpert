@@ -25,8 +25,19 @@ if (getenv('NATIVEPHP_RUNNING') === 'true') {
     $dbPath = getenv('DB_DATABASE') ?: (getenv('NATIVEPHP_DATABASE_PATH') ?: null);
     $flagFile = $dbPath ? dirname($dbPath) . '/.migrated' : null;
 
-    $appVersion = '1.9.0';
+    // Fingerprint = app version (passed by main.cjs) + number of migration files, so ANY
+    // upgrade or newly added migration re-runs `migrate` without editing this file.
+    $migrationCount = count(glob(__DIR__ . '/../database/migrations/*.php') ?: []);
+    $appVersion = (getenv('LIMS_APP_VERSION') ?: '1.9.2') . '|' . $migrationCount;
     $needsMigration = !$flagFile || !file_exists($flagFile) || trim((string)@file_get_contents($flagFile)) !== $appVersion;
+
+    // Serialise: several first requests (window + readiness probe + PHP workers) may arrive together.
+    $lockHandle = ($dbPath && $needsMigration) ? @fopen(dirname($dbPath) . '/.migrate.lock', 'c') : false;
+    if ($lockHandle) {
+        flock($lockHandle, LOCK_EX);
+        clearstatcache();
+        $needsMigration = !file_exists($flagFile) || trim((string)@file_get_contents($flagFile)) !== $appVersion;
+    }
 
     if ($dbPath && $flagFile && $needsMigration && file_exists($dbPath)) {
         try {
@@ -66,6 +77,11 @@ if (getenv('NATIVEPHP_RUNNING') === 'true') {
                 FILE_APPEND
             );
         }
+    }
+
+    if ($lockHandle) {
+        flock($lockHandle, LOCK_UN);
+        fclose($lockHandle);
     }
 }
 

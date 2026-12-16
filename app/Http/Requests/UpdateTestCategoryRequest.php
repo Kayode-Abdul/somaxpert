@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\LabUnique;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateTestCategoryRequest extends FormRequest
@@ -26,7 +27,7 @@ class UpdateTestCategoryRequest extends FormRequest
                 'required',
                 'string',
                 'max:255',
-                \Illuminate\Validation\Rule::unique('test_categories')->ignore($this->route('test_category')),
+                LabUnique::rule('test_categories', 'name', LabUnique::ignoreId($this->route('test_category'))),
             ],
             'description' => 'nullable|string',
         ];

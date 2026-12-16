@@ -140,9 +140,7 @@ class HospitalController extends Controller
 
     public function toggleReceiptBlock(Hospital $hospital)
     {
-        if (!auth()->user()->isAdmin()) {
-            abort(403, 'Unauthorized action.');
-        }
+        $this->authorize('referrals.manage');
 
         $hospital->update([
             'receipt_blocked' => !$hospital->receipt_blocked

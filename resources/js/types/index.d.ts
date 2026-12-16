@@ -24,6 +24,8 @@ export interface User {
     bank_name?: string;
     account_number?: string;
     permissions?: string[];
+    /** Set by HandleInertiaRequests for lab-admin seats. */
+    is_lab_admin?: boolean;
     is_active: boolean;
     is_super_admin: boolean;
     lab_id: number | null;
@@ -36,6 +38,8 @@ export interface User {
         logo_url: string | null;
         subscription_status: 'pending' | 'active' | 'expired';
         expires_at: string | null;
+        /** When true, amendment reason is required and Amended banners show on reports. */
+        show_amended_indicator?: boolean;
     };
     labs?: Array<{
         id: number;
@@ -58,4 +62,9 @@ export type PageProps<
         message: string | null;
         status: string | null;
     };
+    /** True inside Electron / somaXpert desktop shell. */
+    is_native?: boolean;
+    app_version?: string;
+    is_syncing?: boolean;
+    last_sync_time?: string | null;
 };

@@ -13,7 +13,9 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'Laravel'),
+    'name' => env('APP_NAME', 'somaXpert'),
+
+    'version' => env('LIMS_APP_VERSION', '1.9.4'),
 
     /*
     |--------------------------------------------------------------------------

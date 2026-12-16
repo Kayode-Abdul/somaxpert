@@ -72,12 +72,24 @@ class OtpVerificationController extends Controller
             return response()->json(['message' => 'OTP has expired. Please request a new one.'], 400);
         }
 
+        $attemptKey = "otp_attempts_{$user->id}_{$action}";
+        $attempts = (int) $request->session()->get($attemptKey, 0);
+        if ($attempts >= 5) {
+            $otpRecord->delete();
+            $request->session()->forget($attemptKey);
+
+            return response()->json(['message' => 'Too many invalid OTP attempts. Please request a new code.'], 429);
+        }
+
         if (!Hash::check($request->otp_code, $otpRecord->otp_code)) {
+            $request->session()->put($attemptKey, $attempts + 1);
+
             return response()->json(['message' => 'Invalid OTP code.'], 400);
         }
 
-        // OTP is valid. Mark the session as verified for this action.
+        // OTP is valid. Mark the session as verified for this action (one-time until consumed).
         $request->session()->put("otp_verified_{$action}", true);
+        $request->session()->forget($attemptKey);
 
         // Delete the OTP record to prevent reuse
         $otpRecord->delete();

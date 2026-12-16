@@ -26,13 +26,44 @@ class User extends Authenticatable
     {
         static::creating(function ($user) {
             if (!$user->staff_no) {
-                // Generate a random 6-digit number and check for uniqueness
+                // Staff numbers are unique per lab, not globally.
                 do {
                     $no = 'STF-' . rand(100000, 999999);
-                } while (static::where('staff_no', $no)->exists());
+                } while (
+                    static::withoutGlobalScopes()
+                        ->where('lab_id', $user->lab_id)
+                        ->where('staff_no', $no)
+                        ->exists()
+                );
 
                 $user->staff_no = $no;
             }
+        });
+
+        // Lab-admin seats always keep the full privilege set in the database.
+        static::saving(function (User $user) {
+            if ($user->is_super_admin) {
+                return;
+            }
+
+            if (\App\Support\LabPermissions::isLabAdminRole((string) ($user->role ?? ''))) {
+                $user->permissions = \App\Support\LabPermissions::allIds();
+            }
+        });
+
+        // Free (lab_id, email) / (lab_id, staff_no) for soft deletes so the lab can reuse them.
+        static::deleting(function (User $user) {
+            if ($user->isForceDeleting()) {
+                return;
+            }
+
+            $email = (string) $user->email;
+            $suffix = '+deleted.' . $user->id . '.' . time();
+            $maxLen = 255;
+            $kept = max(1, $maxLen - strlen($suffix));
+            $user->email = substr($email, 0, $kept) . $suffix;
+            $user->staff_no = (($user->staff_no ?: 'STF') . '-DEL-' . $user->id);
+            $user->saveQuietly();
         });
     }
 
@@ -72,8 +103,8 @@ class User extends Authenticatable
         'next_of_kin_phone',
         'is_active',
         'lab_id',
-        'is_super_admin',
         'permissions',
+        // is_super_admin is intentionally NOT fillable — set only via forceFill in trusted code paths
     ];
 
     /**
@@ -161,20 +192,23 @@ class User extends Authenticatable
 
     /**
      * Check if user has a specific permission.
+     * Platform super admins and lab admins have full lab access.
      */
     public function hasPermission(string $permission): bool
     {
-        if ($this->is_super_admin) {
+        if ($this->is_super_admin || $this->isLabAdmin()) {
             return true;
         }
 
-        // Check for administrative roles (case-insensitive)
-        $role = strtolower($this->role ?? '');
-        if (in_array($role, ['admin', 'lab_admin', 'supervisor'])) {
-            return true;
-        }
+        return in_array($permission, $this->permissions ?? [], true);
+    }
 
-        return in_array($permission, $this->permissions ?? []);
+    /**
+     * Lab administrator roles (not platform super-admin).
+     */
+    public function isLabAdmin(): bool
+    {
+        return \App\Support\LabPermissions::isLabAdminRole((string) ($this->role ?? ''));
     }
 
     /**
@@ -186,6 +220,6 @@ class User extends Authenticatable
             return true;
         }
 
-        return in_array(strtolower($this->role ?? ''), ['admin', 'lab_admin']);
+        return $this->isLabAdmin();
     }
 }

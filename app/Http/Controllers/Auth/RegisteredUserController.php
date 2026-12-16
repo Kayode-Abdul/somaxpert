@@ -45,7 +45,8 @@ class RegisteredUserController extends Controller
             'lab_address' => 'nullable|string|max:255',
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
+            // Lab-scoped: the same person/email may administer another laboratory.
+            'email' => 'required|string|lowercase|email|max:255',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'activation_key' => [
                 $keyRequired ? 'required' : 'nullable',
@@ -91,14 +92,16 @@ class RegisteredUserController extends Controller
             ]);
         }
 
-        // Create User (Admin)
+        // Lab creator is always bound to the default Admin role (all permissions).
         $user = User::create([
             'first_name' => $request->first_name,
             'last_name' => $request->last_name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'role' => 'admin',
+            'role' => \App\Support\LabPermissions::DEFAULT_ADMIN_ROLE,
             'lab_id' => $lab->id,
+            'permissions' => \App\Support\LabPermissions::allIds(),
+            'is_active' => true,
         ]);
 
         // Attach User to Lab (Support Many-to-Many if applicable, maintaining consistency)

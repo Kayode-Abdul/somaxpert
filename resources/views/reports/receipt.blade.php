@@ -24,7 +24,7 @@
             box-sizing: border-box;
         }
 
-        /* PDF Overrides */
+        /* Page setup: zero page margin suppresses browser URL/date/title headers & footers */
         @if(!empty($is_pdf))
         @page {
             size: 80mm 200mm;
@@ -38,6 +38,19 @@
             margin: 0;
             padding: 3mm;
             box-shadow: none;
+        }
+        @else
+        @page {
+            size: 80mm auto;
+            margin: 0;
+        }
+        @page {
+            @top-left { content: none; }
+            @top-center { content: none; }
+            @top-right { content: none; }
+            @bottom-left { content: none; }
+            @bottom-center { content: none; }
+            @bottom-right { content: none; }
         }
         @endif
 
@@ -260,7 +273,7 @@
             ✕ Close
         </button>
         @endauth
-        <button class="btn-print" onclick="window.print()">
+        <button class="btn-print" onclick="window.somaDesktop?.printWithoutHeaders ? window.somaDesktop.printWithoutHeaders({ pageSize: null }) : window.print()">
             🖨️ Print Receipt
         </button>
         <a class="btn-download" href="{{ route('test-orders.receipt', $orderNumber) }}">
@@ -312,9 +325,18 @@
 
         <!-- Services/Tests Section (List all together comma-separated) -->
         <div style="font-size: 13px; font-weight: bold; margin: 2mm 0; border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 2mm 0;">
+            @php
+                $packageNames = $orders->filter(fn ($o) => $o->package)->map(fn ($o) => $o->package->name)->unique()->values();
+            @endphp
+            @if($packageNames->isNotEmpty())
+            <div style="margin-bottom: 1mm;">Packages:</div>
+            <div style="font-family: 'Courier New', Courier, monospace; line-height: 1.4; margin-bottom: 2mm;">
+                {{ $packageNames->implode(', ') }}
+            </div>
+            @endif
             <div style="margin-bottom: 1mm;">Tests:</div>
             <div style="font-family: 'Courier New', Courier, monospace; line-height: 1.4;">
-                {{ $orders->map(fn($o) => $o->test->test_name)->implode(', ') }}
+                {{ $orders->map(fn($o) => $o->test->test_name . ($o->package ? ' [' . $o->package->name . ']' : ''))->implode(', ') }}
             </div>
         </div>
 

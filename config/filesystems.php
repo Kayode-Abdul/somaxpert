@@ -17,6 +17,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Public HTML / document root (WhatsApp zip & shareable PDFs)
+    |--------------------------------------------------------------------------
+    |
+    | Absolute path to the web-accessible document root (often public_html on
+    | shared hosting). Leave empty to auto-detect public_html or fall back to
+    | Laravel's public/ folder. Share files are written to {root}/pdfs/.
+    |
+    */
+    'public_html_path' => env('PUBLIC_HTML_PATH'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Filesystem Disks
     |--------------------------------------------------------------------------
     |
@@ -33,7 +45,9 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Must stay false: Laravel's built-in ServeFile also mounts /storage/{path}
+            // and 403s unsigned requests, which blocks lab header/footer/signature URLs.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],
@@ -43,6 +57,8 @@ return [
             'root' => storage_path('app/public'),
             'url' => env('APP_URL').'/storage',
             'visibility' => 'public',
+            // Served by routes/web.php /storage/{path} (auth + lab tenancy + decrypt).
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],
@@ -61,7 +77,10 @@ return [
         ],
         'public_html' => [
             'driver' => 'local',
-            'root' => '/home/labcheck/somaxpert.com/storage',
+            // Defaults to Laravel's public storage so atomic shared-host deploys (shared/storage)
+            // and direct patch uploads never split web uploads and desktop sync media.
+            // Override via PUBLIC_HTML_STORAGE_ROOT only if your host uses a separate legacy folder.
+            'root' => env('PUBLIC_HTML_STORAGE_ROOT', storage_path('app/public')),
             'url' => env('APP_URL').'/storage',
             'visibility' => 'public',
         ],

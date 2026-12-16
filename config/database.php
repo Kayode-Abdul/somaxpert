@@ -17,13 +17,10 @@ return [
     */
 
     'default' => (function () {
-        $isNative = false;
-        if (getenv('NATIVEPHP_RUNNING') === 'true' || env('NATIVEPHP_RUNNING') === 'true') {
-            $isNative = true;
-        }
-        if (isset($_SERVER['HTTP_USER_AGENT']) && (strpos($_SERVER['HTTP_USER_AGENT'], 'Electron') !== false || strpos($_SERVER['HTTP_USER_AGENT'], 'somaXpert') !== false)) {
-            $isNative = true;
-        }
+        // Only NativePHP/Electron main process sets NATIVEPHP_RUNNING.
+        // Do NOT key off User-Agent: Cursor/Electron browsers also contain "Electron"
+        // and would otherwise point local `artisan serve` at an empty desktop sqlite.
+        $isNative = getenv('NATIVEPHP_RUNNING') === 'true' || env('NATIVEPHP_RUNNING') === 'true';
         return $isNative ? 'sqlite' : env('DB_CONNECTION', 'sqlite');
     })(),
 
@@ -44,18 +41,12 @@ return [
             'driver' => 'sqlite',
             'url' => env('DATABASE_URL'),
             'database' => (function () {
-                $isNative = false;
-                if (getenv('NATIVEPHP_RUNNING') === 'true' || env('NATIVEPHP_RUNNING') === 'true') {
-                    $isNative = true;
-                }
-                if (isset($_SERVER['HTTP_USER_AGENT']) && (strpos($_SERVER['HTTP_USER_AGENT'], 'Electron') !== false || strpos($_SERVER['HTTP_USER_AGENT'], 'somaXpert') !== false)) {
-                    $isNative = true;
-                }
-                
+                $isNative = getenv('NATIVEPHP_RUNNING') === 'true' || env('NATIVEPHP_RUNNING') === 'true';
+
                 if ($isNative) {
-                    // 1. Try explicit env vars first (set by main.cjs)
+                    // 1. Try explicit env vars first (set by main.cjs) — accept POSIX (/...) and Windows (C:\...) absolute paths
                     $dbPath = getenv('NATIVEPHP_DATABASE_PATH') ?: (getenv('DB_DATABASE') ?: null);
-                    if ($dbPath && $dbPath !== '' && $dbPath[0] === '/') {
+                    if ($dbPath && $dbPath !== '' && preg_match('/^(?:[A-Za-z]:[\\\\\/]|[\\\\\/])/', $dbPath)) {
                         // Ensure directory and file exist
                         $dir = dirname($dbPath);
                         if (!is_dir($dir)) { @mkdir($dir, 0755, true); }
@@ -98,9 +89,9 @@ return [
             })(),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
-            'busy_timeout' => null,
+            'busy_timeout' => (int) env('DB_SQLITE_BUSY_TIMEOUT', 15000),
             'journal_mode' => 'WAL',
-            'synchronous' => null,
+            'synchronous' => env('DB_SQLITE_SYNCHRONOUS', 'NORMAL'),
             'transaction_mode' => 'DEFERRED',
         ],
 

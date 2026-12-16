@@ -18,6 +18,11 @@
     RewriteCond %{REQUEST_URI} (.+)/$
     RewriteRule ^ %1 [L,R=301]
 
+    # Always send /storage/* through Laravel. A public/storage symlink or
+    # directory on shared hosting often yields Apache 403 before PHP runs
+    # (FollowSymLinks disabled / wrong perms), so Settings + reports break.
+    RewriteRule ^storage(?:/|$) index.php [L]
+
     # Send Requests To Front Controller...
     RewriteCond %{REQUEST_FILENAME} !-d
     RewriteCond %{REQUEST_FILENAME} !-f

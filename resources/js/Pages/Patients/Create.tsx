@@ -1,6 +1,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, useForm } from '@inertiajs/react';
 import { PageProps } from '@/types';
+import { hasAnyPermission } from '@/Utils/permissions';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
@@ -563,7 +564,7 @@ export default function Create({ auth, classifications, hospitals, doctors, hmos
                                 </PrimaryButton>
                             </div>
 
-                            {(auth.user.role === 'admin' || auth.user.role === 'supervisor' || auth.user.role === 'lab_admin' || auth.user.is_super_admin) && (
+                            {hasAnyPermission(auth.user, ['referrals.manage', 'hmos.manage']) && (
                                 <div className="mt-8 pt-6 border-t border-gray-100 dark:border-gray-700 text-center">
                                     <p className="text-xs text-gray-500 mb-2">Need to manage entities directly?</p>
                                     <div className="flex justify-center gap-4">

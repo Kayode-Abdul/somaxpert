@@ -15,17 +15,51 @@ class DashboardController extends Controller
 {
     public function index(Request $request)
     {
-        $this->authorize('dashboard.view');
-
         $user = auth()->user();
-        $canViewStats = $user->is_super_admin || 
-                        in_array($user->role, ['admin', 'lab_admin']) || 
-                        ($user->permissions && (
-                            in_array('audit.view', $user->permissions) || 
-                            in_array('accounting.view', $user->permissions) ||
-                            in_array('View System Audit Logs', $user->permissions) ||
-                            in_array('View Financial Reports', $user->permissions)
-                        ));
+
+        if (!$user->can('dashboard.view')) {
+            if ($user->can('catalog.manage')) {
+                return redirect()->route('tests.index');
+            }
+            if ($user->can('orders.view') || $user->can('orders.create')) {
+                return redirect()->route('test-orders.index');
+            }
+            if ($user->can('results.enter') || $user->can('results.verify')) {
+                return redirect()->route('test-results.index');
+            }
+            if ($user->can('patients.view') || $user->can('patients.create')) {
+                return redirect()->route('patients.index');
+            }
+            if ($user->can('samples.collect')) {
+                return redirect()->route('samples.index');
+            }
+            if ($user->can('billing.manage')) {
+                return redirect()->route('payments.index');
+            }
+            if ($user->can('accounting.view')) {
+                return redirect()->route('accounting.index');
+            }
+            if ($user->can('staff.manage')) {
+                return redirect()->route('staff.index');
+            }
+            if ($user->can('referrals.manage')) {
+                return redirect()->route('hospitals.index');
+            }
+            if ($user->can('hmos.manage')) {
+                return redirect()->route('hmos.index');
+            }
+            if ($user->can('audit.view')) {
+                return redirect()->route('audit-logs.index');
+            }
+            if ($user->can('lab.settings')) {
+                return redirect()->route('lab.settings.edit');
+            }
+            abort(403, 'Unauthorized.');
+        }
+
+        $canViewStats = $user->is_super_admin
+            || $user->can('accounting.view')
+            || $user->can('accounting.view_sensitive');
 
         $startDate = $request->get('start_date', Carbon::today()->toDateString());
         $endDate = $request->get('end_date', Carbon::today()->toDateString());
@@ -71,12 +105,25 @@ class DashboardController extends Controller
             $trendStart = $end->copy()->subDays(13);
         }
 
+        // Single indexed range query instead of 2x per-day whereDate() full table scans.
+        $trendAggregates = TestOrder::query()
+            ->whereBetween('ordered_at', [
+                $trendStart->copy()->startOfDay()->toDateTimeString(),
+                $trendEnd->copy()->endOfDay()->toDateTimeString(),
+            ])
+            ->selectRaw('DATE(ordered_at) as trend_day, COUNT(*) as order_count' . ($canViewStats ? ', SUM(price) as day_revenue' : ''))
+            ->groupByRaw('DATE(ordered_at)')
+            ->get()
+            ->keyBy('trend_day');
+
         for ($date = $trendStart->copy(); $date->lte($trendEnd); $date->addDay()) {
+            $dayKey = $date->toDateString();
+            $row = $trendAggregates->get($dayKey);
             $trends[] = [
                 'label' => $date->format('D'),
                 'date' => $date->format('M d'),
-                'revenue' => $canViewStats ? TestOrder::whereDate('ordered_at', $date->toDateString())->sum('price') : 0,
-                'orders' => TestOrder::whereDate('ordered_at', $date->toDateString())->count(),
+                'revenue' => $canViewStats ? (float) ($row->day_revenue ?? 0) : 0,
+                'orders' => (int) ($row->order_count ?? 0),
             ];
         }
 
@@ -91,7 +138,14 @@ class DashboardController extends Controller
             'pending_results' => TestOrder::where('status', 'pending')
                 ->whereBetween('ordered_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59'])
                 ->count(),
-            'recent_orders' => TestOrder::has('patient')->with(['patient'])->latest('ordered_at')->take(5)->get(),
+            'recent_orders' => TestOrder::with(['patient'])
+                ->whereNotNull('patient_id')
+                ->latest('ordered_at')
+                ->take(10)
+                ->get()
+                ->filter(fn ($o) => $o->patient !== null)
+                ->take(5)
+                ->values(),
             'trends' => $trends,
             'can_view_stats' => $canViewStats,
             'filters' => [

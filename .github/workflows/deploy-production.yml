@@ -1,0 +1,75 @@
+# CI/CD for shared hosting: build on GitHub, rsync a new release, atomic symlink switch.
+#
+# One-time GitHub repo secrets:
+#   DEPLOY_HOST          e.g. labcheck@somaxpert.com  (or IP)
+#   DEPLOY_PATH          e.g. /home/labcheck/somaxpert.com
+#   DEPLOY_SSH_KEY       private key with access to the host
+#   DEPLOY_SSH_KNOWN_HOSTS  output of: ssh-keyscan -H somaxpert.com
+# Optional:
+#   DEPLOY_PHP           e.g. /usr/local/bin/ea-php82
+#
+# Trigger: push to `live` (or run manually). Change branch below if you prefer `main`.
+
+name: Deploy production (shared host)
+
+on:
+  push:
+    branches: [live]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo, pdo_mysql, gd, zip, bcmath, intl, exif
+          coverage: none
+          tools: composer:v2
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Composer install (prod)
+        run: composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction
+
+      - name: Build frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Start ssh-agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DEPLOY_SSH_KEY }}
+
+      - name: Known hosts
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}" >> ~/.ssh/known_hosts
+
+      - name: Deploy (atomic release)
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_PHP: ${{ secrets.DEPLOY_PHP }}
+          SKIP_BUILD: '1'
+        run: |
+          chmod +x scripts/deploy-shared-host.sh
+          # Default php if secret empty
+          export DEPLOY_PHP="${DEPLOY_PHP:-php}"
+          ./scripts/deploy-shared-host.sh

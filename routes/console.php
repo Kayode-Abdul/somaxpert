@@ -8,8 +8,11 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 // Offline Native Desktop Synchronization Engine
-// This handles the automatic push/pull of data from the Live Server every minute when online.
+// Strictly desktop-only: never let shared-host cPanel cron run sync:run against live cloud MySQL.
+use App\Support\DesktopRuntime;
 use Illuminate\Support\Facades\Schedule;
 
-Schedule::command('sync:run')->everyMinute()->withoutOverlapping(5);
+if (DesktopRuntime::isDesktop()) {
+    Schedule::command('sync:run')->everyMinute()->withoutOverlapping(5);
+}
 Schedule::command('subscriptions:check-expiring')->dailyAt('08:00');

@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\TestOrder;
 use App\Models\Patient;
 use App\Models\Test;
+use App\Models\LabPackage;
 use App\Models\TestHmoPrice;
+use App\Services\LabPackageOrderService;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use App\Http\Requests\StoreTestOrderRequest;
@@ -167,7 +169,7 @@ class TestOrderController extends Controller
     {
         $this->authorize('orders.view');
         // Get all orders with the same order_number (the batch)
-        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'result', 'hospital', 'doctor'])
+        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'result.revisions.amendedBy', 'hospital', 'doctor'])
             ->where('order_number', $orderNumber)
             ->get();
 
@@ -246,7 +248,7 @@ class TestOrderController extends Controller
     public function generateInvoice(string $orderNumber)
     {
         $this->authorize('orders.view');
-        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'hospital', 'doctor'])
+        $orders = TestOrder::with(['patient.hmo', 'test', 'package', 'orderedBy', 'hospital', 'doctor'])
             ->where('order_number', $orderNumber)
             ->get();
 
@@ -286,7 +288,7 @@ class TestOrderController extends Controller
     public function viewInvoice(string $orderNumber)
     {
         $this->authorize('orders.view');
-        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'hospital', 'doctor'])
+        $orders = TestOrder::with(['patient.hmo', 'test', 'package', 'orderedBy', 'hospital', 'doctor'])
             ->where('order_number', $orderNumber)
             ->get();
 
@@ -317,7 +319,9 @@ class TestOrderController extends Controller
 
     public function generateReceipt(string $orderNumber)
     {
-        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'hospital', 'doctor'])
+        $this->authorize('orders.view');
+
+        $orders = TestOrder::with(['patient.hmo', 'test', 'package', 'orderedBy', 'hospital', 'doctor'])
             ->where('order_number', $orderNumber)
             ->get();
 
@@ -359,7 +363,9 @@ class TestOrderController extends Controller
 
     public function viewReceipt(string $orderNumber)
     {
-        $orders = TestOrder::with(['patient.hmo', 'test', 'orderedBy', 'hospital', 'doctor'])
+        $this->authorize('orders.view');
+
+        $orders = TestOrder::with(['patient.hmo', 'test', 'package', 'orderedBy', 'hospital', 'doctor'])
             ->where('order_number', $orderNumber)
             ->get();
 
@@ -396,73 +402,80 @@ class TestOrderController extends Controller
     public function create()
     {
         $this->authorize('orders.create');
+        // Patients/tests are searched on demand (patients.search / tests.search)
+        // so create stays fast with 70k+ local SQLite rows.
         return Inertia::render('TestOrders/Create', [
-            'patients' => Patient::where('is_active', true)->get(['id', 'first_name', 'last_name', 'patient_id', 'patient_type', 'hmo_id', 'hospital_id', 'doctor_id', 'sex', 'phone', 'wallet_balance']),
+            'patients' => [],
             'hospitals' => \App\Models\Hospital::where('is_active', true)->get(['id', 'name']),
             'doctors' => \App\Models\Doctor::where('is_active', true)->get(['id', 'name', 'hospital_id']),
-            'tests' => Test::where('is_active', true)
-            ->with(['hmoPrices', 'hospitalPrices'])
-            ->get([
-                'id',
-                'test_name',
-                'test_code',
-                'price_walk_in',
-                'price_hmo',
-                'price_doctor_referred',
-                'has_subtests',
-                'subtest_definitions'
-            ]),
+            'tests' => [],
+            'packages' => LabPackage::where('is_active', true)
+                ->with(['items.test' => function ($q) {
+                    $q->where('is_active', true)
+                        ->where('is_group', false)
+                        ->with(['hmoPrices', 'hospitalPrices'])
+                        ->select([
+                            'id',
+                            'test_name',
+                            'test_code',
+                            'price_walk_in',
+                            'price_hmo',
+                            'price_doctor_referred',
+                            'has_subtests',
+                            'subtest_definitions',
+                            'is_active',
+                            'is_group',
+                        ]);
+                }])
+                ->orderBy('name')
+                ->get([
+                    'id',
+                    'code',
+                    'name',
+                    'description',
+                    'price_walk_in',
+                    'price_hmo',
+                    'price_doctor_referred',
+                ]),
             'hmos' => \App\Models\Hmo::where('is_active', true)->get(['id', 'name', 'type']),
             'classifications' => \App\Models\PatientClassification::all(['id', 'name']),
         ]);
     }
 
-    public function store(StoreTestOrderRequest $request)
+    public function store(StoreTestOrderRequest $request, LabPackageOrderService $packageOrderService)
     {
         $this->authorize('orders.create');
         $validated = $request->validated();
         $validated['sample_type'] = $request->input('sample_type');
 
         $patient = Patient::findOrFail($validated['patient_id']);
-        $tests = Test::whereIn('id', $validated['test_ids'])->get();
-
         $discountInput = $validated['discount'] ?? 0;
         $discountType = $validated['discount_type'] ?? 'amount';
+        $patient_type = $validated['patient_type'] ?? $patient->patient_type;
+        $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
+        $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $patient, $tests, $discountInput, $discountType, $request) {
+        try {
+            $plan = $packageOrderService->buildLines(
+                $validated['test_ids'] ?? [],
+                $validated['package_ids'] ?? [],
+                $patient_type,
+                $hmo_id ? (int) $hmo_id : null,
+                $hospital_id ? (int) $hospital_id : null,
+            );
+        } catch (\InvalidArgumentException $e) {
+            return back()->withErrors(['test_ids' => $e->getMessage()])->withInput();
+        }
+
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($validated, $patient, $discountInput, $discountType, $request, $plan, $packageOrderService, $patient_type, $hmo_id) {
             // Acquire a pessimistic lock on the Lab record.
             // This forces any concurrent order creations for this lab to wait,
             // strictly serializing order number and sample ID generation, preventing
             // infinite loops and merged order batches!
             $lab = \App\Models\Lab::where('id', auth()->user()->lab_id)->lockForUpdate()->first();
 
-            $totalPrice = 0;
-            foreach ($tests as $test) {
-                $patient_type = $validated['patient_type'] ?? $patient->patient_type;
-                $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
-
-                $price = $test->price_walk_in;
-
-                if ($patient_type === 'hmo' && $hmo_id) {
-                    $hmoPrice = \App\Models\TestHmoPrice::where('test_id', $test->id)
-                        ->where('hmo_id', $hmo_id)
-                        ->first();
-
-                    $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
-                }
-                elseif ($patient_type === 'referred') {
-                    $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
-                    $hospitalPrice = null;
-                    if ($hospital_id) {
-                        $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)
-                            ->where('hospital_id', $hospital_id)
-                            ->first();
-                    }
-                    $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
-                }
-
-                $totalPrice += $price;
-            }
+            $totalPrice = $plan['total_price'];
+            $lines = $plan['lines'];
 
             $totalDiscount = $discountType === 'percentage'
                 ? ($totalPrice * $discountInput) / 100
@@ -540,33 +553,32 @@ class TestOrderController extends Controller
                 ]);
             }
 
+            // Create package sale headers first (payment allocation updated after line loop)
+            $packageSales = [];
+            foreach ($plan['packages'] as $packageId => $packagePlan) {
+                $packageSales[$packageId] = $packageOrderService->createPackageSale(
+                    $packagePlan['package'],
+                    $patient->id,
+                    $batchOrderNumber,
+                    (float) $packagePlan['price'],
+                    0,
+                    0,
+                    'pending',
+                    (int) auth()->user()->lab_id,
+                );
+            }
+
             $remainingWallet = $walletUsed;
             $remainingCash = $paymentAmount;
             $createdOrders = 0;
+            $packagePaidTotals = [];
+            $packageDiscountTotals = [];
 
-            foreach ($tests as $test) {
-                $patient_type = $validated['patient_type'] ?? $patient->patient_type;
-                $hmo_id = $validated['hmo_id'] ?? $patient->hmo_id;
-
-                $price = $test->price_walk_in;
-
-                if ($patient_type === 'hmo' && $hmo_id) {
-                    $hmoPrice = \App\Models\TestHmoPrice::where('test_id', $test->id)
-                        ->where('hmo_id', $hmo_id)
-                        ->first();
-
-                    $price = $hmoPrice ? $hmoPrice->price : ($test->price_hmo ?: $test->price_walk_in);
-                }
-                elseif ($patient_type === 'referred') {
-                    $hospital_id = $validated['hospital_id'] ?? $patient->hospital_id;
-                    $hospitalPrice = null;
-                    if ($hospital_id) {
-                        $hospitalPrice = \App\Models\TestHospitalPrice::where('test_id', $test->id)
-                            ->where('hospital_id', $hospital_id)
-                            ->first();
-                    }
-                    $price = $hospitalPrice ? $hospitalPrice->price : ($test->price_doctor_referred ?: $test->price_walk_in);
-                }
+            foreach ($lines as $line) {
+                $test = $line['test'];
+                $price = (float) $line['price'];
+                $package = $line['package'];
+                $packageSale = $package ? ($packageSales[$package->id] ?? null) : null;
 
                 $orderDiscount = $totalPrice > 0 ? round(($price / $totalPrice) * $totalDiscount, 2) : 0;
                 $effectivePrice = max(0, $price - $orderDiscount);
@@ -586,8 +598,18 @@ class TestOrderController extends Controller
                     $paymentStatus = 'partial';
                 }
 
+                if ($package) {
+                    $packagePaidTotals[$package->id] = ($packagePaidTotals[$package->id] ?? 0) + $paymentForOrder;
+                    $packageDiscountTotals[$package->id] = ($packageDiscountTotals[$package->id] ?? 0) + $orderDiscount;
+                }
+
                 $subtestSelections = $validated['subtest_selections'] ?? [];
                 $selectionsForThisTest = $subtestSelections[$test->id] ?? null;
+
+                $serviceType = \App\Support\ServiceType::normalize(
+                    $test->service_type
+                        ?: \App\Support\ServiceType::inferFromLabels($test->department, $test->test_name)
+                );
 
                 $order = TestOrder::create([
                     'order_number' => $batchOrderNumber,
@@ -595,6 +617,9 @@ class TestOrderController extends Controller
                     'patient_type' => $patient_type,
                     'hmo_id' => $patient_type === 'hmo' ? $hmo_id : null,
                     'test_id' => $test->id,
+                    'package_id' => $package?->id,
+                    'package_sale_id' => $packageSale?->id,
+                    'service_type' => $serviceType,
                     'hospital_id' => $patient_type === 'referred' ? ($validated['hospital_id'] ?? null) : null,
                     'doctor_id' => $patient_type === 'referred' ? ($validated['doctor_id'] ?? null) : null,
                     'price' => $price,
@@ -611,7 +636,22 @@ class TestOrderController extends Controller
                     'selected_subtests' => $selectionsForThisTest,
                 ]);
 
-                if (!empty($validated['sample_type'])) {
+                // Imaging/ECG lines get a study record (lab keeps specimen path below).
+                if ($serviceType !== \App\Support\ServiceType::LAB) {
+                    \App\Models\DiagnosticStudy::create([
+                        'lab_id' => auth()->user()->lab_id,
+                        'patient_id' => $patient->id,
+                        'test_order_id' => $order->id,
+                        'accession_number' => 'ACC-' . now()->format('Ymd') . '-' . str_pad((string) $order->id, 4, '0', STR_PAD_LEFT),
+                        'service_type' => $serviceType,
+                        'modality' => \App\Support\ServiceType::modalityFor($serviceType, $test->department),
+                        'priority' => 'routine',
+                        'status' => 'scheduled',
+                        'ordered_at' => now(),
+                    ]);
+                }
+
+                if (!empty($validated['sample_type']) && $serviceType === \App\Support\ServiceType::LAB) {
                     $sample_created = false;
                     $sampleFullPrefix = $lab->sample_prefix ? trim($lab->sample_prefix) . '-' : 'SMP-';
                     $samplePattern = $sampleFullPrefix . now()->format('Ymd') . '-%';
@@ -683,6 +723,24 @@ class TestOrderController extends Controller
                 $createdOrders++;
             }
 
+            foreach ($packageSales as $packageId => $sale) {
+                $pkgPrice = (float) $sale->price;
+                $pkgDiscount = round($packageDiscountTotals[$packageId] ?? 0, 2);
+                $pkgPaid = round($packagePaidTotals[$packageId] ?? 0, 2);
+                $pkgEffective = max(0, $pkgPrice - $pkgDiscount);
+                $pkgStatus = 'pending';
+                if ($pkgPaid >= $pkgEffective - 0.001) {
+                    $pkgStatus = 'paid';
+                } elseif ($pkgPaid > 0) {
+                    $pkgStatus = 'partial';
+                }
+                $sale->update([
+                    'discount' => $pkgDiscount,
+                    'amount_paid' => $pkgPaid,
+                    'payment_status' => $pkgStatus,
+                ]);
+            }
+
             return redirect()->route('test-orders.index')
                 ->with('success', "{$createdOrders} test(s) ordered under {$batchOrderNumber}.");
         });
@@ -724,19 +782,22 @@ class TestOrderController extends Controller
         if ($orders->isEmpty()) abort(404);
 
         $firstOrder = $orders->first();
+        $isPastDayOrder = $this->isPastDayOrder($orders);
 
         return Inertia::render('TestOrders/Edit', [
             'orderNumber' => $orderNumber,
+            'isPastDayOrder' => $isPastDayOrder,
+            'canAlterTests' => !$isPastDayOrder || $this->canAlterPastOrders(),
             'patient' => $firstOrder->patient,
             'orders' => $orders,
             'hospital' => $firstOrder->hospital,
             'doctor' => $firstOrder->doctor,
             'notes' => $firstOrder->notes,
             'sample_type' => $firstOrder->sample_type,
-            'patients' => Patient::where('is_active', true)->get(['id', 'first_name', 'last_name', 'patient_id', 'patient_type', 'hmo_id', 'hospital_id', 'doctor_id', 'sex', 'phone', 'wallet_balance']),
+            'patients' => [],
             'hospitals' => \App\Models\Hospital::where('is_active', true)->get(['id', 'name']),
             'doctors' => \App\Models\Doctor::where('is_active', true)->get(['id', 'name', 'hospital_id']),
-            'tests' => Test::where('is_active', true)->with(['hmoPrices', 'hospitalPrices'])->get(['id', 'test_name', 'test_code', 'price_walk_in', 'price_hmo', 'price_doctor_referred', 'has_subtests', 'subtest_definitions']),
+            'tests' => [],
             'hmos' => \App\Models\Hmo::where('is_active', true)->get(['id', 'name', 'type']),
         ]);
     }
@@ -767,8 +828,17 @@ class TestOrderController extends Controller
             $new_patient_id = $validated['patient_id'];
 
             if ($old_patient_id != $new_patient_id) {
-                if (!auth()->user()->hasPermission('orders.edit_patient') && !auth()->user()->isAdmin()) {
+                if (!auth()->user()->hasPermission('orders.edit_patient')) {
                     abort(403, 'You do not have permission to change the patient of an existing order.');
+                }
+            }
+
+            // Orders from previous day(s): adding/removing tests requires lab-admin granted permission.
+            if ($this->isPastDayOrder($existingOrders) && !$this->canAlterPastOrders()) {
+                $oldTestIds = $existingOrders->pluck('test_id')->map(fn($id) => (int) $id)->sort()->values()->all();
+                $newTestIds = collect($validated['test_ids'])->map(fn($id) => (int) $id)->unique()->sort()->values()->all();
+                if ($oldTestIds !== $newTestIds) {
+                    abort(403, 'This order was placed on a previous day. Adding or removing tests requires permission from your lab admin.');
                 }
             }
             
@@ -1004,6 +1074,10 @@ class TestOrderController extends Controller
     {
         $this->authorize('orders.delete');
 
+        if ($this->isPastDayOrder(collect([$testOrder])) && !$this->canAlterPastOrders()) {
+            abort(403, 'This order was placed on a previous day. Removing tests requires permission from your lab admin.');
+        }
+
         $testOrder->delete();
 
         return redirect()->route('test-orders.index')
@@ -1014,6 +1088,11 @@ class TestOrderController extends Controller
     {
         $this->authorize('orders.delete');
 
+
+        $pastCheck = TestOrder::where('order_number', $orderNumber)->get(['id', 'ordered_at', 'created_at']);
+        if ($this->isPastDayOrder($pastCheck) && !$this->canAlterPastOrders()) {
+            abort(403, 'This order was placed on a previous day. Deleting it requires permission from your lab admin.');
+        }
 
         DB::transaction(function () use ($orderNumber) {
             $orders = TestOrder::where('order_number', $orderNumber)->get();
@@ -1044,5 +1123,26 @@ class TestOrderController extends Controller
 
         return redirect()->route('test-orders.index')
             ->with('success', 'Entire order ' . $orderNumber . ' has been deleted.');
+    }
+
+    /**
+     * An order batch is "past-day" if it was placed before the start of today.
+     */
+    private function isPastDayOrder($orders): bool
+    {
+        $placedAt = $orders->map(fn($o) => $o->ordered_at ?? $o->created_at)->filter()->min();
+        if (!$placedAt) {
+            return false;
+        }
+        return \Illuminate\Support\Carbon::parse($placedAt)->lt(now()->startOfDay());
+    }
+
+    /**
+     * Editing previous-day test composition is explicitly granular.
+     */
+    private function canAlterPastOrders(): bool
+    {
+        $user = auth()->user();
+        return (bool) ($user && $user->hasPermission('orders.alter_past'));
     }
 }

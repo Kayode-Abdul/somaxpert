@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { Editor } from '@tinymce/tinymce-react';
 import React, { useState, FormEvent, ChangeEvent, useEffect } from 'react';
+import SafeHtml from '@/Components/SafeHtml';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
@@ -91,18 +92,34 @@ interface Doctor {
     name: string;
 }
 
+interface TestResultRevision {
+    id: number;
+    revision: number;
+    reason: string;
+    amended_at?: string | null;
+    amended_by?: { first_name: string; last_name: string } | null;
+    result_value?: string | null;
+}
+
 interface TestResult {
     id: number;
     result_value: string;
     units: string | null;
     reference_range: string | null;
     is_abnormal: boolean;
+    is_critical?: boolean;
     verified_at: string | null;
+    printed_at?: string | null;
+    revision?: number;
+    is_amended?: boolean;
+    amendment_reason?: string | null;
+    amended_at?: string | null;
     subtest_results?: any;
     sensitivities?: any[];
     culture_isolates?: any[];
     notes?: string | null;
     interpretation?: string | null;
+    revisions?: TestResultRevision[];
 }
 
 interface TestOrder {
@@ -161,7 +178,11 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
         subtest_results: {} as Record<string, any>,
         sensitivities: [] as any[],
         culture_isolates: [] as any[],
+        amend_reason: '',
     });
+
+    const isResultLocked = (result?: TestResult | null) =>
+        !!(result && (result.verified_at || result.printed_at));
 
     const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
     useEffect(() => {
@@ -309,6 +330,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
             subtest_results: finalSubResults,
             sensitivities: order.result?.sensitivities || [],
             culture_isolates: order.result?.culture_isolates || [],
+            amend_reason: '',
         });
     };
 
@@ -427,6 +449,12 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
             finalValue = '';
         }
 
+        const locked = isResultLocked(resultModalOrder?.result);
+        const requireAmendReason = auth?.user?.lab?.show_amended_indicator !== false;
+        if (locked && requireAmendReason && !String(data.amend_reason || '').trim()) {
+            return;
+        }
+
         router.post(route('test-results.store'), {
             test_order_id: data.test_order_id,
             result_value: finalValue,
@@ -438,6 +466,7 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
             subtest_results: processedSubtestResults,
             sensitivities: data.sensitivities,
             culture_isolates: data.culture_isolates,
+            amend_reason: locked ? (data.amend_reason || undefined) : undefined,
         }, {
             preserveScroll: true,
             onSuccess: () => {
@@ -675,10 +704,20 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                                                 {order.result.units && <span className="text-xs text-gray-500 ml-1 whitespace-nowrap">{order.result.units}</span>}
                                                             </span>
                                                         </div>
-                                                        <div className="flex items-center gap-2">
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            {auth?.user?.lab?.show_amended_indicator !== false && order.result.is_amended && (
+                                                                <span className="flex items-center text-[10px] font-black text-amber-800 bg-amber-100 dark:bg-amber-900/30 dark:text-amber-300 px-2 py-0.5 rounded uppercase tracking-wide">
+                                                                    Amended · Rev {order.result.revision || 1}
+                                                                </span>
+                                                            )}
                                                             {order.result.verified_at && (
                                                                 <span className="flex items-center text-[10px] font-bold text-green-600 bg-green-50 dark:bg-green-900/20 px-2 py-0.5 rounded">
                                                                     <CheckCircle className="h-3 w-3 mr-1" /> VERIFIED
+                                                                </span>
+                                                            )}
+                                                            {!order.result.verified_at && order.result.printed_at && (
+                                                                <span className="flex items-center text-[10px] font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded">
+                                                                    Printed
                                                                 </span>
                                                             )}
                                                         </div>
@@ -689,10 +728,18 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                                 <button
                                                     type="button"
                                                     onClick={() => openResultModal(order)}
-                                                    className="flex items-center text-xs font-bold text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300 transition-colors"
+                                                    className={`flex items-center text-xs font-bold transition-colors ${
+                                                        isResultLocked(order.result)
+                                                            ? 'text-amber-700 hover:text-amber-900 dark:text-amber-400'
+                                                            : 'text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300'
+                                                    }`}
                                                 >
                                                     <Edit3 className="h-3.5 w-3.5 mr-1" />
-                                                    {order.result ? 'Edit Result' : 'Enter Result'}
+                                                    {!order.result
+                                                        ? 'Enter Result'
+                                                        : isResultLocked(order.result)
+                                                          ? 'Amend Result'
+                                                          : 'Edit Result'}
                                                 </button>
                                             </div>
                                             {(() => {
@@ -772,9 +819,9 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                                     <h3 className="text-sm font-bold text-gray-500 uppercase tracking-widest border-b pb-2 mb-4 dark:border-gray-700">
                                         Order Notes
                                     </h3>
-                                    <div
+                                    <SafeHtml
                                         className="text-gray-700 dark:text-gray-300 text-sm prose dark:prose-invert max-w-none"
-                                        dangerouslySetInnerHTML={{ __html: notes || '' }}
+                                        html={notes || ''}
                                     />
                                 </div>
                             )}
@@ -895,9 +942,59 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
                 <div className="p-6">
                     <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
                         <FlaskConical className="h-5 w-5 text-indigo-500" />
-                        Result for: <span className="text-indigo-600">{resultModalOrder?.test?.test_name}</span>
+                        {isResultLocked(resultModalOrder?.result) ? 'Amend Result:' : 'Result for:'}{' '}
+                        <span className="text-indigo-600">{resultModalOrder?.test?.test_name}</span>
                     </h2>
                     <form onSubmit={submitResult} className="space-y-4">
+                        {isResultLocked(resultModalOrder?.result) && (
+                            <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 p-3 text-amber-900 dark:text-amber-200">
+                                <div className="flex items-start gap-2">
+                                    <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                                    <div className="text-sm space-y-1">
+                                        <p className="font-bold">This result is locked (verified and/or printed).</p>
+                                        <p>
+                                            Saving creates amendment <strong>Rev {(resultModalOrder?.result?.revision || 1) + 1}</strong>,
+                                            keeps a snapshot of the current values, and clears verification so it must be re-verified.
+                                        </p>
+                                    </div>
+                                </div>
+                                {auth?.user?.lab?.show_amended_indicator !== false && (
+                                    <div className="mt-3">
+                                        <InputLabel htmlFor="amend_reason" value="Amendment Reason (required)" />
+                                        <textarea
+                                            id="amend_reason"
+                                            className="mt-1 block w-full rounded-md border-amber-300 shadow-sm focus:border-amber-500 focus:ring-amber-500 dark:bg-gray-900 dark:border-amber-800 dark:text-gray-100"
+                                            rows={3}
+                                            value={data.amend_reason}
+                                            onChange={(e) => setData('amend_reason', e.target.value)}
+                                            required
+                                            placeholder="Why is this result being corrected?"
+                                        />
+                                        <InputError message={errors.amend_reason} className="mt-2" />
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {!!resultModalOrder?.result?.revisions?.length && (
+                            <div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 text-xs space-y-2">
+                                <p className="font-bold uppercase tracking-wider text-slate-500">Amendment History</p>
+                                {resultModalOrder.result.revisions.map((rev) => (
+                                    <div key={rev.id} className="flex justify-between gap-3 border-b border-slate-100 dark:border-slate-800 last:border-0 pb-1">
+                                        <div>
+                                            <span className="font-bold">Rev {rev.revision}</span>
+                                            <span className="text-slate-500"> — {rev.reason}</span>
+                                        </div>
+                                        <div className="text-slate-400 whitespace-nowrap">
+                                            {rev.amended_by
+                                                ? `${rev.amended_by.first_name} ${rev.amended_by.last_name}`
+                                                : ''}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
                         <div className="flex gap-4 p-3 bg-gray-50 dark:bg-gray-900/50 rounded-lg border dark:border-gray-700">
                             <div className="flex-1">
                                 <InputLabel htmlFor="result_value" value="Result Value" />
@@ -1134,47 +1231,67 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
 
                         <div className="mt-4 space-y-4 border-t dark:border-gray-700 pt-4">
                             <div>
-                                <InputLabel htmlFor="notes" value="General Notes / Interpretation" className="text-xs font-bold uppercase tracking-widest text-gray-500 mb-1" />
-                                <Editor
-                                    id="notes"
-                                    tinymceScriptSrc="https://cdnjs.cloudflare.com/ajax/libs/tinymce/6.8.3/tinymce.min.js"
-                                    value={data.notes}
-                                    onEditorChange={(content: string) => setData('notes', content)}
-                                    init={{
-                                        height: 200,
-                                        menubar: false,
-                                        images_upload_handler: (blobInfo: any, progress: any) => new Promise((resolve, reject) => {
-                                            const formData = new FormData();
-                                            formData.append('file', blobInfo.blob(), blobInfo.filename());
-                                            
-                                            // Make sure we use the globally configured axios instance
-                                            // @ts-ignore
-                                            const httpClient = window.axios;
-                                            
-                                            httpClient.post(route('test-results.upload-image'), formData, {
-                                                headers: { 'Content-Type': 'multipart/form-data' },
-                                                onUploadProgress: (e: any) => progress(e.loaded / e.total * 100)
-                                            }).then((response: any) => {
-                                                resolve(response.data.location);
-                                            }).catch((error: any) => {
-                                                reject('Image upload failed: ' + (error.response?.data?.message || error.response?.data?.error || error.message));
-                                            });
-                                        }),
-                                        image_list: route('test-results.images-list'),
-                                        plugins: [
-                                            'advlist', 'autolink', 'lists', 'link', 'image', 'charmap', 'preview',
-                                            'anchor', 'searchreplace', 'visualblocks', 'code', 'fullscreen',
-                                            'insertdatetime', 'media', 'table', 'code', 'help', 'wordcount'
-                                        ],
-                                        toolbar: 'undo redo | blocks | ' +
-                                            'bold italic forecolor | alignleft aligncenter ' +
-                                            'alignright alignjustify | bullist numlist outdent indent | ' +
-                                            'removeformat  | link image | help',
-                                        content_style: 'body { font-family:Helvetica,Arial,sans-serif; font-size:14px }',
-                                        skin: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'oxide-dark' : 'oxide',
-                                        content_css: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'default',
-                                    }}
-                                />
+                                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                    <InputLabel htmlFor="notes" value="General Notes / Interpretation" className="text-xs font-bold uppercase tracking-widest text-gray-500 dark:text-gray-300" />
+                                    <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                                        Drag the bottom edge to resize · use fullscreen for long notes
+                                    </p>
+                                </div>
+                                <div className="overflow-hidden rounded-lg border-2 border-gray-300 bg-white shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/30 dark:border-gray-500 dark:bg-gray-950 dark:focus-within:border-indigo-400">
+                                    <Editor
+                                        id="notes"
+                                        tinymceScriptSrc="https://cdnjs.cloudflare.com/ajax/libs/tinymce/6.8.3/tinymce.min.js"
+                                        value={data.notes}
+                                        onEditorChange={(content: string) => setData('notes', content)}
+                                        init={{
+                                            min_height: 260,
+                                            height: 320,
+                                            max_height: 720,
+                                            resize: true,
+                                            menubar: false,
+                                            branding: false,
+                                            statusbar: true,
+                                            relative_urls: false,
+                                            remove_script_host: true,
+                                            convert_urls: false,
+                                            placeholder: 'Enter clinical notes, interpretation, or comments…',
+                                            images_upload_handler: (blobInfo: any, progress: any) => new Promise((resolve, reject) => {
+                                                const formData = new FormData();
+                                                formData.append('file', blobInfo.blob(), blobInfo.filename());
+
+                                                // Make sure we use the globally configured axios instance
+                                                // @ts-ignore
+                                                const httpClient = window.axios;
+
+                                                httpClient.post(route('test-results.upload-image'), formData, {
+                                                    headers: { 'Content-Type': 'multipart/form-data' },
+                                                    onUploadProgress: (e: any) => progress(e.loaded / e.total * 100)
+                                                }).then((response: any) => {
+                                                    resolve(response.data.location);
+                                                }).catch((error: any) => {
+                                                    reject('Image upload failed: ' + (error.response?.data?.message || error.response?.data?.error || error.message));
+                                                });
+                                            }),
+                                            image_list: route('test-results.images-list'),
+                                            plugins: [
+                                                'advlist', 'autolink', 'lists', 'link', 'image', 'charmap', 'preview',
+                                                'anchor', 'searchreplace', 'visualblocks', 'code', 'fullscreen',
+                                                'insertdatetime', 'media', 'table', 'help', 'wordcount', 'autoresize'
+                                            ],
+                                            toolbar: 'undo redo | blocks | ' +
+                                                'bold italic forecolor backcolor | alignleft aligncenter ' +
+                                                'alignright alignjustify | bullist numlist outdent indent | ' +
+                                                'removeformat | link image | fullscreen | help',
+                                            autoresize_bottom_margin: 12,
+                                            autoresize_overflow_padding: 8,
+                                            content_style: (typeof document !== 'undefined' && document.documentElement.classList.contains('dark'))
+                                                ? 'html,body{background:#030712!important;color:#f3f4f6!important;} body{font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;padding:12px;} a{color:#93c5fd;} table{border-color:#4b5563;} p{margin:0 0 .75em;}'
+                                                : 'html,body{background:#ffffff!important;color:#111827!important;} body{font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;padding:12px;} a{color:#1d4ed8;} p{margin:0 0 .75em;}',
+                                            skin: (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) ? 'oxide-dark' : 'oxide',
+                                            content_css: (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) ? 'dark' : 'default',
+                                        }}
+                                    />
+                                </div>
                             </div>
 
                             {/* Sensitivity Selection */}
@@ -1308,7 +1425,19 @@ export default function Show({ auth, orderNumber, patient, orderedBy, hospital, 
 
                             <div className="flex justify-end gap-2 pt-2">
                                 <SecondaryButton onClick={closeResultModal}>Cancel</SecondaryButton>
-                                <PrimaryButton disabled={processing}>Save Result</PrimaryButton>
+                                <PrimaryButton
+                                    disabled={
+                                        processing ||
+                                        (
+                                            isResultLocked(resultModalOrder?.result)
+                                            && auth?.user?.lab?.show_amended_indicator !== false
+                                            && !String(data.amend_reason || '').trim()
+                                        )
+                                    }
+                                    className={isResultLocked(resultModalOrder?.result) ? 'bg-amber-600 hover:bg-amber-700' : ''}
+                                >
+                                    {isResultLocked(resultModalOrder?.result) ? 'Save Amendment' : 'Save Result'}
+                                </PrimaryButton>
                             </div>
                         </div>
                     </form>

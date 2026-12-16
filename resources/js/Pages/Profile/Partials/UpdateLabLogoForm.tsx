@@ -5,6 +5,7 @@ import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import { Transition } from '@headlessui/react';
 import { PageProps } from '@/types';
+import { hasPermission } from '@/Utils/permissions';
 
 export default function UpdateLabLogoForm({ className = '' }: { className?: string }) {
     const user = usePage<PageProps>().props.auth.user;
@@ -30,7 +31,7 @@ export default function UpdateLabLogoForm({ className = '' }: { className?: stri
         });
     };
 
-    if (user.role !== 'admin' && !user.is_super_admin) {
+    if (!hasPermission(user, 'lab.settings')) {
         return null;
     }
 
@@ -65,7 +66,7 @@ export default function UpdateLabLogoForm({ className = '' }: { className?: stri
                             file:bg-indigo-50 file:text-indigo-700
                             hover:file:bg-indigo-100"
                         onChange={(e) => setData('logo', e.target.files?.[0] || null)}
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
                     />
 
                     <InputError message={errors.logo} className="mt-2" />

@@ -1,5 +1,5 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { PageProps } from '@/types';
 import axios from 'axios';
 import {
@@ -78,6 +78,9 @@ interface GroupedResult {
     results: TestResult[];
     verified_at: string | null;
     is_abnormal: boolean;
+    is_critical?: boolean;
+    is_amended?: boolean;
+    max_revision?: number;
     created_at: string;
     hospitalBlocked?: boolean;
     batchBalance?: number;
@@ -90,12 +93,15 @@ interface PaginatedResults {
     total: number;
 }
 
-export default function Index({ auth, results, filters }: PageProps<{
+export default function Index({ auth, results, filters, openCriticalCount = 0 }: PageProps<{
     results: PaginatedResults;
     filters: { search?: string; patient_type?: string };
+    openCriticalCount?: number;
 }>) {
     const [searchTerm, setSearchTerm] = useState(filters.search || '');
     const [sharingResult, setSharingResult] = useState<GroupedResult | null>(null);
+    const { is_native } = usePage<PageProps>().props;
+    const isDesktopApp = Boolean(is_native) || Boolean(typeof window !== 'undefined' && window.somaDesktop);
     const { data, setData, post, processing, errors, reset } = useForm({
         email: '',
     });
@@ -126,60 +132,35 @@ export default function Index({ auth, results, filters }: PageProps<{
     };
 
     const handleWhatsAppShare = async (group: GroupedResult) => {
-        const orderSuffix = group.order_number.replace(/\//g, '-');
-        const fileName = `LabReport_${orderSuffix}.pdf`;
-        const pdfUrl = route('test-results.pdf', group.order_number);
-
-        try {
-            // Try to share as a file if supported (Mobile)
-            if (navigator.canShare && navigator.share) {
-                const response = await axios.get(pdfUrl, { responseType: 'blob' });
-                const blob = new Blob([response.data], { type: 'application/pdf' });
-                const file = new File([blob], fileName, { type: 'application/pdf' });
-
-                if (navigator.canShare({ files: [file] })) {
-                    await navigator.share({
-                        files: [file],
-                        title: `Lab Report - ${group.order_number}`,
-                        text: `Lab Report for ${group.patient.first_name} ${group.patient.last_name}`,
-                    });
-                    return;
-                }
-            }
-        } catch (error) {
-            console.error('Error sharing file:', error);
+        if (isDesktopApp) {
+            window.alert('WhatsApp share needs the cloud app URL. On desktop, use Download PDF and attach the file in WhatsApp.');
+            return;
         }
 
-        // Fallback for desktop or unsupported browsers
-        let finalPdfUrl = `${window.location.protocol}//${window.location.host}${pdfUrl}`;
+        const labName = auth.user?.lab?.name || 'Laboratory';
+
+        let fileUrl = '';
+        let fileName = `Lab_Report_${group.order_number.replace(/\//g, '-')}.zip`;
 
         try {
-            // Fetch a zipped version for desktop to trigger easier download
             const zipResponse = await axios.get(route('test-results.zip', group.order_number));
-            if (zipResponse.data.url) {
-                finalPdfUrl = zipResponse.data.url;
+            if (!zipResponse.data?.url) {
+                throw new Error(zipResponse.data?.error || 'Zip URL missing');
             }
+            fileUrl = zipResponse.data.url;
+            fileName = zipResponse.data.file_name || fileName;
         } catch (e) {
-            console.error('Failed to get zip URL, using direct PDF link:', e);
+            console.error('Failed to prepare WhatsApp zip:', e);
+            window.alert('Could not prepare the report file for WhatsApp. Please try Download PDF instead.');
+            return;
         }
 
-        const tests = group.results.map(r => `${r.test_order?.test?.test_name}: ${r.result_value} ${r.units || ''}`).join('\n');
-
-        const stripHtml = (html: string) => {
-            const tmp = document.createElement("DIV");
-            tmp.innerHTML = html;
-            return tmp.textContent || tmp.innerText || "";
-        };
-
-        const notesText = group.results.filter(res => res.notes).map(res => `Note: ${stripHtml(res.notes || '')}`).join('\n');
-
-        const message = `*Laboratory Result Alert*\n\n` +
-            `Patient: ${group.patient.first_name} ${group.patient.last_name}\n\n` +
-            `Results:\n${tests}\n\n` +
-            (notesText ? `${notesText}\n\n` : '') +
-            `Status: ${group.verified_at ? 'Verified' : 'Preliminary'}\n` +
-            `Ref: ${group.order_number}\n\n` +
-            `Download Result: ${finalPdfUrl}`;
+        const message =
+            `🏥 *${labName}*\n` +
+            `*Laboratory Result*\n\n` +
+            `📎 File: ${fileName}\n` +
+            `⬇️ Download report:\n${fileUrl}\n\n` +
+            `_Sent from ${labName}_`;
 
         window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
     };
@@ -217,9 +198,17 @@ export default function Index({ auth, results, filters }: PageProps<{
                                     />
                                 </form>
                             </div>
-                            <div className="flex items-center text-sm text-gray-500">
-                                <Activity className="h-4 w-4 mr-2 text-indigo-500" />
-                                <strong>{results.total}</strong> Total Results
+                            <div className="flex flex-wrap items-center gap-3 text-sm text-gray-500">
+                                {openCriticalCount > 0 && (
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white">
+                                        <AlertTriangle className="h-3.5 w-3.5" />
+                                        {openCriticalCount} Open Critical
+                                    </span>
+                                )}
+                                <span className="inline-flex items-center">
+                                    <Activity className="h-4 w-4 mr-2 text-indigo-500" />
+                                    <strong>{results.total}</strong>&nbsp;Total Results
+                                </span>
                             </div>
                         </div>
 
@@ -270,7 +259,17 @@ export default function Index({ auth, results, filters }: PageProps<{
                                                 <Clock className="h-3 w-3 mr-1" /> PRELIMINARY
                                             </span>
                                         )}
-                                        {group.is_abnormal && (
+                                        {group.is_critical && (
+                                            <span className="flex items-center text-[10px] font-black text-white bg-red-600 px-2 py-1 rounded shadow-sm uppercase tracking-wide">
+                                                <AlertTriangle className="h-3 w-3 mr-1" /> Critical
+                                            </span>
+                                        )}
+                                        {auth.user?.lab?.show_amended_indicator !== false && group.is_amended && (
+                                            <span className="flex items-center text-[10px] font-black text-amber-900 bg-amber-100 px-2 py-1 rounded shadow-sm uppercase tracking-wide">
+                                                Amended · Rev {group.max_revision || 1}
+                                            </span>
+                                        )}
+                                        {group.is_abnormal && !group.is_critical && (
                                             <span className="flex items-center text-[10px] font-bold text-red-600 bg-red-50 dark:bg-red-900/20 px-2 py-1 rounded shadow-sm">
                                                 <AlertTriangle className="h-3 w-3" />
                                             </span>
@@ -350,13 +349,15 @@ export default function Index({ auth, results, filters }: PageProps<{
                                                 </span>
                                             ) : (
                                                 <>
-                                                    <button
-                                                        onClick={() => handleWhatsAppShare(group)}
-                                                        className="p-1.5 rounded hover:bg-green-50 dark:hover:bg-green-900/20 text-gray-400 hover:text-green-600 transition-colors"
-                                                        title="Share via WhatsApp"
-                                                    >
-                                                        <Phone className="h-4 w-4" />
-                                                    </button>
+                                                    {!isDesktopApp && (
+                                                        <button
+                                                            onClick={() => handleWhatsAppShare(group)}
+                                                            className="p-1.5 rounded hover:bg-green-50 dark:hover:bg-green-900/20 text-gray-400 hover:text-green-600 transition-colors"
+                                                            title="Share via WhatsApp"
+                                                        >
+                                                            <Phone className="h-4 w-4" />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         onClick={() => setSharingResult(group)}
                                                         className="p-1.5 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20 text-gray-400 hover:text-blue-600 transition-colors"

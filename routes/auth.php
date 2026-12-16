@@ -15,31 +15,37 @@ Route::middleware('guest')->group(function () {
     Route::get('register', [RegisteredUserController::class, 'create'])
         ->name('register');
 
-    Route::post('register', [RegisteredUserController::class, 'store']);
+    Route::post('register', [RegisteredUserController::class, 'store'])
+        ->middleware('throttle:auth-sensitive');
 
     Route::post('register/verify-key', [RegisteredUserController::class, 'verifyKey'])
+        ->middleware('throttle:auth-sensitive')
         ->name('register.verify-key');
 
     Route::get('onboarding', [\App\Http\Controllers\Auth\OnboardingController::class, 'show'])
         ->name('onboarding');
 
-    Route::post('onboarding', [\App\Http\Controllers\Auth\OnboardingController::class, 'store']);
+    Route::post('onboarding', [\App\Http\Controllers\Auth\OnboardingController::class, 'store'])
+        ->middleware('throttle:auth-sensitive');
 
     Route::get('login', [AuthenticatedSessionController::class, 'create'])
         ->name('login');
 
-    Route::post('login', [AuthenticatedSessionController::class, 'store']);
+    Route::post('login', [AuthenticatedSessionController::class, 'store'])
+        ->middleware('throttle:login');
 
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])
         ->name('password.request');
 
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])
+        ->middleware('throttle:auth-sensitive')
         ->name('password.email');
 
     Route::get('reset-password/{token}', [NewPasswordController::class, 'create'])
         ->name('password.reset');
 
     Route::post('reset-password', [NewPasswordController::class, 'store'])
+        ->middleware('throttle:auth-sensitive')
         ->name('password.store');
 });
 
@@ -60,7 +66,9 @@ Route::middleware('auth')->group(function () {
 
     Route::post('confirm-password', [ConfirmablePasswordController::class, 'store']);
 
-    Route::put('password', [PasswordController::class, 'update'])->name('password.update');
+    Route::put('password', [PasswordController::class, 'update'])
+        ->middleware('throttle:auth-sensitive')
+        ->name('password.update');
 
     Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])
         ->name('logout');

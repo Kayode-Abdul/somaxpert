@@ -25,9 +25,17 @@ class Patient extends Model
     {
         static::creating(function ($patient) {
             if (!$patient->patient_id) {
-                // Generate PAT-XXXX format (auto-incrementing)
-                $lastPatient = static::withoutGlobalScopes()->where('patient_id', 'LIKE', 'PAT-%')
-                    ->orderByRaw('CAST(SUBSTRING(patient_id, 5) AS UNSIGNED) DESC')
+                // Generate PAT-XXXX per lab (other labs may reuse the same sequence).
+                $labId = $patient->lab_id ?: (auth()->user()->lab_id ?? null);
+                $isSqlite = $patient->getConnection()->getDriverName() === 'sqlite';
+                $orderExpr = $isSqlite
+                    ? 'CAST(SUBSTR(patient_id, 5) AS INTEGER) DESC'
+                    : 'CAST(SUBSTRING(patient_id, 5) AS UNSIGNED) DESC';
+
+                $lastPatient = static::withoutGlobalScopes()
+                    ->when($labId, fn ($q) => $q->where('lab_id', $labId))
+                    ->where('patient_id', 'LIKE', 'PAT-%')
+                    ->orderByRaw($orderExpr)
                     ->first();
 
                 $sequence = $lastPatient
@@ -36,7 +44,12 @@ class Patient extends Model
 
                 $id = 'PAT-' . str_pad($sequence, 4, '0', STR_PAD_LEFT);
 
-                while (static::withoutGlobalScopes()->where('patient_id', $id)->exists()) {
+                while (
+                    static::withoutGlobalScopes()
+                        ->when($labId, fn ($q) => $q->where('lab_id', $labId))
+                        ->where('patient_id', $id)
+                        ->exists()
+                ) {
                     $sequence++;
                     $id = 'PAT-' . str_pad($sequence, 4, '0', STR_PAD_LEFT);
                 }
@@ -44,6 +57,18 @@ class Patient extends Model
                 $patient->patient_id = $id;
             }
 
+        });
+
+        static::saving(function (Patient $patient) {
+            $labId = $patient->lab_id ? (int) $patient->lab_id : (auth()->user()->lab_id ?? null);
+
+            if ($patient->isDirty('phone') || ($patient->phone && empty($patient->phone_hash))) {
+                $patient->phone_hash = LabEncrypted::blindIndex($patient->phone, $labId ? (int) $labId : null);
+            }
+
+            if ($patient->isDirty('email') || ($patient->email && empty($patient->email_hash))) {
+                $patient->email_hash = LabEncrypted::blindIndex($patient->email, $labId ? (int) $labId : null);
+            }
         });
     }
 

@@ -43,7 +43,8 @@ class SignatureTest extends TestCase
 
         $admin = User::factory()->create([
             'role' => 'admin',
-            'lab_id' => $lab->id
+            'lab_id' => $lab->id,
+            'permissions' => ['staff.manage'],
         ]);
 
         $file = UploadedFile::fake()->image('signature.jpg');

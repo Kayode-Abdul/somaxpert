@@ -1,16 +1,61 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, useForm, router } from '@inertiajs/react';
+import { Head, Link, useForm, router, usePage } from '@inertiajs/react';
 import { PageProps } from '@/types';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
-import { ArrowLeft, Printer, Download, Shield, AlertTriangle, CheckCircle, Activity, User, Calendar, FileText, Upload, Check, Share2, Mail, Pencil } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowLeft, Printer, Download, Shield, AlertTriangle, CheckCircle, Activity, User, Calendar, FileText, Upload, Check, Share2, Mail, Pencil, FileSpreadsheet } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { formatDate } from '@/Utils/dateUtils';
+import { hasAnyPermission, hasPermission as userHasPermission } from '@/Utils/permissions';
 import React from 'react';
 import axios from 'axios';
+import SafeHtml from '@/Components/SafeHtml';
+
+/** Embed QR as data-URL so print iframes don't lose the external image. */
+async function toQrDataUrl(remoteUrl: string): Promise<string> {
+    try {
+        const res = await fetch(remoteUrl, { mode: 'cors' });
+        if (res.ok) {
+            const blob = await res.blob();
+            return await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || remoteUrl));
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(blob);
+            });
+        }
+    } catch (_) {
+        // fall through to canvas approach
+    }
+
+    return await new Promise<string>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.naturalWidth || 150;
+                canvas.height = img.naturalHeight || 150;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    resolve(remoteUrl);
+                    return;
+                }
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0);
+                resolve(canvas.toDataURL('image/png'));
+            } catch (_) {
+                resolve(remoteUrl);
+            }
+        };
+        img.onerror = () => resolve(remoteUrl);
+        img.src = remoteUrl;
+    });
+}
 
 interface Lab {
     id: number;
@@ -24,7 +69,13 @@ interface Lab {
     web_margin_top?: string;
     web_margin_bottom?: string;
     hidden_signature_departments?: Array<{name: string, hide_when_verified: boolean}>;
+    signatory_rules?: {
+        default_mode?: 'single' | 'dual';
+        departments?: Array<{ name: string; mode: 'single' | 'dual' }>;
+    } | null;
+    signature_pad_url?: string;
     currency?: string;
+    show_amended_indicator?: boolean;
 }
 
 interface TestResult {
@@ -35,7 +86,16 @@ interface TestResult {
     reference_range: string | null;
     units: string | null;
     is_abnormal: boolean;
+    is_critical?: boolean;
+    is_amended?: boolean;
+    revision?: number;
+    amendment_reason?: string | null;
+    amended_at?: string | null;
     notes: string | null;
+    critical_alerts?: CriticalAlertRow[];
+    open_critical_alerts?: CriticalAlertRow[];
+    criticalAlerts?: CriticalAlertRow[];
+    openCriticalAlerts?: CriticalAlertRow[];
     verified_by: number | null;
     verified_at: string | null;
     subtest_results: any;
@@ -94,6 +154,7 @@ interface TestResult {
         selected_subtests?: string[];
     };
     order_number: string;
+    entered_by?: number | null;
     verified_by_user?: {
         id: number;
         first_name: string;
@@ -106,19 +167,81 @@ interface TestResult {
         last_name: string;
         signature_path?: string;
     };
+    enteredBy?: {
+        id: number;
+        first_name: string;
+        last_name: string;
+        signature_path?: string;
+    };
 }
 
-export default function Show({ auth, results, lab, order_number, hospitalBlocked, batchBalance, orderPatientType }: PageProps<{ results: TestResult[]; lab?: Lab; order_number: string; hospitalBlocked?: boolean; batchBalance?: number; orderPatientType?: string }>) {
+interface CriticalAlertRow {
+    id: number;
+    test_result_id: number;
+    test_name?: string | null;
+    analyte?: string | null;
+    result_value: string;
+    flag: string;
+    critical_low?: string | number | null;
+    critical_high?: string | number | null;
+    detected_at?: string | null;
+    notified_to?: string | null;
+    acknowledged_at?: string | null;
+    ack_note?: string | null;
+    acknowledged_by?: { first_name: string; last_name: string } | null;
+}
+
+export default function Show({ auth, results, lab, order_number, hospitalBlocked, batchBalance, orderPatientType, criticalAlerts = [] }: PageProps<{ results: TestResult[]; lab?: Lab; order_number: string; hospitalBlocked?: boolean; batchBalance?: number; orderPatientType?: string; criticalAlerts?: CriticalAlertRow[] }>) {
+    const { is_native } = usePage<PageProps>().props;
+    const isDesktopApp = Boolean(is_native) || Boolean(typeof window !== 'undefined' && window.somaDesktop);
     const [selectedTests, setSelectedTests] = useState<number[]>(results.map(r => r.id));
     const [showingSignatureModal, setShowingSignatureModal] = useState(false);
     const [allVerified, setAllVerified] = useState(results.every(r => r.verified_at));
     const [showConfirmVerify, setShowConfirmVerify] = useState(false);
+    const [ackAlert, setAckAlert] = useState<CriticalAlertRow | null>(null);
     const { data, setData, post, processing, errors } = useForm({
         signature: null as File | null,
     });
+    const ackForm = useForm({
+        notified_to: '',
+        ack_note: '',
+    });
+    const openCriticalAlerts = (criticalAlerts || []).filter((a) => !a.acknowledged_at);
+    const canAckCritical =
+        userHasPermission(auth.user, 'results.critical.ack') || userHasPermission(auth.user, 'results.verify');
 
     const firstResult = results[0];
     const verifiedBy = firstResult.verified_by_user || firstResult.verifiedBy;
+    const enteredBy =
+        firstResult.enteredBy ||
+        results.find((r) => r.enteredBy)?.enteredBy ||
+        null;
+
+    const resolveSignatoryMode = (deptName: string): 'single' | 'dual' => {
+        const rules = lab?.signatory_rules;
+        const defaultMode = rules?.default_mode === 'dual' ? 'dual' : 'single';
+        if (!deptName || !rules?.departments?.length) return defaultMode;
+        const match = rules.departments.find(
+            (d) => d.name.toLowerCase() === deptName.toLowerCase(),
+        );
+        if (!match) return defaultMode;
+        return match.mode === 'dual' ? 'dual' : 'single';
+    };
+
+    const qrRemoteUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(
+        `VALID RESULT\nOrder ID: ${order_number}\n${lab?.name || 'Global Diagnostics'}\n${lab?.address || ''}\n${lab?.phone || ''}`
+    )}`;
+    const [qrDataUrl, setQrDataUrl] = useState<string>(qrRemoteUrl);
+
+    useEffect(() => {
+        let cancelled = false;
+        toQrDataUrl(qrRemoteUrl).then((url) => {
+            if (!cancelled) setQrDataUrl(url);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [qrRemoteUrl]);
 
     const balanceDue = batchBalance || 0;
     const isWalkIn = orderPatientType === 'walk-in';
@@ -127,11 +250,14 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
     const isRestrictedByHospital = hospitalBlocked;
     const isRestricted = isRestrictedByBalance || isRestrictedByHospital;
 
-    const canDownload = !isRestricted && (auth.user.role === 'admin' || auth.user.role === 'pathologist' || (auth.user as any).permissions?.includes('results.download'));
-    const canPrint = !isRestricted && (auth.user.role === 'admin' || auth.user.role === 'pathologist' || (auth.user as any).permissions?.includes('results.print'));
+    const canDownload = !isRestricted && userHasPermission(auth.user, 'results.download');
+    const canPrint = !isRestricted && userHasPermission(auth.user, 'results.print');
+    const canEditResults = userHasPermission(auth.user, 'results.enter');
+    const canVerifyResults = userHasPermission(auth.user, 'results.verify');
+    const canUpdateOwnSignature = hasAnyPermission(auth.user, ['results.verify', 'results.enter']);
 
     const handleSignatureClick = () => {
-        if (auth.user.role === 'pathologist' || auth.user.role === 'admin') {
+        if (canUpdateOwnSignature) {
             setShowingSignatureModal(true);
         }
     };
@@ -185,55 +311,38 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
     };
 
     const handleWhatsAppShare = async () => {
+        // Desktop shares localhost URLs that recipients cannot open — use Download PDF instead.
+        if (isDesktopApp) {
+            window.alert('WhatsApp share needs the cloud app URL. On desktop, use Download PDF and attach the file in WhatsApp.');
+            return;
+        }
+
         const query = selectedTests.length !== results.length ? `?selected=${selectedTests.join(',')}` : '';
-        const fileName = `LabReport_${order_number.replace(/\//g, '-')}.pdf`;
-        const pdfUrl = route('test-results.pdf', order_number) + query;
+        const labName = lab?.name || auth.user?.lab?.name || 'Laboratory';
+
+        let fileUrl = '';
+        let fileName = `Lab_Report_${order_number.replace(/\//g, '-')}.zip`;
 
         try {
-            // Check if Web Share API supports file sharing
-            if (navigator.canShare && navigator.share) {
-                const response = await axios.get(pdfUrl, { responseType: 'blob' });
-                const blob = new Blob([response.data], { type: 'application/pdf' });
-                const file = new File([blob], fileName, { type: 'application/pdf' });
-
-                if (navigator.canShare({ files: [file] })) {
-                    await navigator.share({
-                        files: [file],
-                        title: `Lab Report - ${order_number}`,
-                        text: `Lab Report for ${firstResult.test_order?.patient?.first_name} ${firstResult.test_order?.patient?.last_name}`,
-                    });
-                    return;
-                }
-            }
-        } catch (error) {
-            console.error('Error sharing file:', error);
-        }
-
-        // Fallback for desktop or unsupported browsers
-        let finalPdfUrl = `${window.location.protocol}//${window.location.host}${pdfUrl}`;
-        const orderSuffix = order_number.replace(/\//g, '-');
-
-        try {
-            // Fetch a zipped version for desktop to trigger easier download
+            // Create/overwrite zip in public/pdfs, then share the public link on WhatsApp.
             const zipResponse = await axios.get(route('test-results.zip', order_number) + query);
-            if (zipResponse.data.url) {
-                finalPdfUrl = zipResponse.data.url;
+            if (!zipResponse.data?.url) {
+                throw new Error(zipResponse.data?.error || 'Zip URL missing');
             }
+            fileUrl = zipResponse.data.url;
+            fileName = zipResponse.data.file_name || fileName;
         } catch (e) {
-            console.error('Failed to get zip URL, using direct PDF link:', e);
+            console.error('Failed to prepare WhatsApp zip:', e);
+            window.alert('Could not prepare the report file for WhatsApp. Please try Download PDF instead.');
+            return;
         }
 
-        const selectedResults = results.filter(r => selectedTests.includes(r.id));
-        const tests = selectedResults.map(r => `${r.test_order?.test?.test_name}: ${r.result_value} ${r.units || ''}`).join('\n');
-
-        const isVerified = results.every(r => r.verified_at !== null);
-
-        const message = `*Laboratory Result Alert*\n\n` +
-            `Patient: ${firstResult.test_order?.patient?.first_name} ${firstResult.test_order?.patient?.last_name}\n\n` +
-            `Results:\n${tests}\n\n` +
-            `Status: ${isVerified ? 'Verified' : 'Preliminary'}\n` +
-            `Ref: ${order_number}\n\n` +
-            `Download Result: ${finalPdfUrl}\n\n`;
+        const message =
+            `🏥 *${labName}*\n` +
+            `*Laboratory Result*\n\n` +
+            `📎 File: ${fileName}\n` +
+            `⬇️ Download report:\n${fileUrl}\n\n` +
+            `_Sent from ${labName}_`;
 
         window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
     };
@@ -247,13 +356,131 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
 
     const handlePrint = async () => {
         await logPrintAction();
-        // Temporarily blank the title to prevent browser from printing
-        // URL, page title, and date in its header/footer margins
-        const originalTitle = document.title;
-        document.title = ' ';
-        window.print();
-        // Restore title after print dialog is handled
-        setTimeout(() => { document.title = originalTitle; }, 1000);
+
+        // Desktop: Electron print with marginType none — no date/time/URL over letterhead.
+        try {
+            if (window.somaDesktop?.printWithoutHeaders) {
+                await window.somaDesktop.printWithoutHeaders();
+                return;
+            }
+        } catch (_) {
+            // fall through to browser print
+        }
+
+        // Browser: print from an about:blank iframe so Chromium has no
+        // somaxpert.com/test-results/... URL or page title to stamp as header/footer.
+        const source = document.querySelector('.print-content') as HTMLElement | null;
+        if (!source) {
+            window.print();
+            return;
+        }
+
+        const iframe = document.createElement('iframe');
+        iframe.setAttribute('title', '');
+        iframe.setAttribute('aria-hidden', 'true');
+        // Must be a real layout box — 0×0/opacity:0 iframes often skip images (QR).
+        Object.assign(iframe.style, {
+            position: 'fixed',
+            left: '0',
+            top: '0',
+            width: '210mm',
+            height: '297mm',
+            border: '0',
+            opacity: '1',
+            zIndex: '-1',
+            pointerEvents: 'none',
+        });
+        document.body.appendChild(iframe);
+
+        const idoc = iframe.contentDocument;
+        const iwin = iframe.contentWindow;
+        if (!idoc || !iwin) {
+            document.body.removeChild(iframe);
+            window.print();
+            return;
+        }
+
+        idoc.open();
+        idoc.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title></title></head><body></body></html>');
+        idoc.close();
+        idoc.title = '';
+
+        // Carry over app styles (Tailwind + inline print overrides)
+        Array.from(document.querySelectorAll('link[rel="stylesheet"], style')).forEach((node) => {
+            idoc.head.appendChild(node.cloneNode(true));
+        });
+
+        const killHeaders = idoc.createElement('style');
+        killHeaders.textContent = `
+            @page { size: A4 portrait; margin: 0; }
+            @page {
+                @top-left { content: none; }
+                @top-center { content: none; }
+                @top-right { content: none; }
+                @bottom-left { content: none; }
+                @bottom-center { content: none; }
+                @bottom-right { content: none; }
+            }
+            html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+            .result-print-qr, .result-print-qr img {
+                display: block !important;
+                visibility: visible !important;
+                -webkit-print-color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
+            .result-print-qr img { width: 56px !important; height: 56px !important; }
+        `;
+        idoc.head.appendChild(killHeaders);
+
+        const clone = source.cloneNode(true) as HTMLElement;
+        // about:blank resolves relative URLs incorrectly — make media absolute / prefer data URLs
+        const absolutize = Array.from(clone.querySelectorAll<HTMLImageElement>('img')).map(async (el) => {
+            const src = el.getAttribute('src');
+            if (!src || src.startsWith('data:') || src.startsWith('blob:')) return;
+            try {
+                if (el.classList.contains('result-qr-img') || src.includes('qrserver.com') || src.includes('create-qr-code')) {
+                    el.setAttribute('src', await toQrDataUrl(src));
+                } else {
+                    el.setAttribute('src', new URL(src, window.location.href).href);
+                }
+            } catch (_) {
+                // ignore bad URLs
+            }
+        });
+        await Promise.all(absolutize);
+        idoc.body.appendChild(clone);
+
+        const cleanup = () => {
+            try {
+                if (iframe.parentNode) document.body.removeChild(iframe);
+            } catch (_) {
+                // ignore
+            }
+        };
+
+        iwin.addEventListener('afterprint', cleanup);
+
+        const waitForImages = Promise.all(
+            Array.from(idoc.images).map(
+                (img) =>
+                    img.complete
+                        ? Promise.resolve()
+                        : new Promise<void>((resolve) => {
+                              img.onload = () => resolve();
+                              img.onerror = () => resolve();
+                              setTimeout(resolve, 2000);
+                          })
+            )
+        );
+
+        await waitForImages;
+        try {
+            iwin.focus();
+            iwin.print();
+        } catch (_) {
+            window.print();
+        }
+        setTimeout(cleanup, 4000);
     };
 
     const calculateAge = (dobString?: string) => {
@@ -291,15 +518,17 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
 
     const age = firstResult.test_order?.patient?.age || calculateAge(firstResult.test_order?.patient?.date_of_birth);
 
-    // Simple Code 39 generator for SVG
-    // QR Code Generator using reliable API for print robustness
-    const renderQRCode = (text: string) => {
-        const qrText = `VALID RESULT\nOrder ID: ${order_number}\n${lab?.name || 'Global Diagnostics'}\n${lab?.address || ''}\n${lab?.phone || ''}`;
-        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(qrText)}`;
+    // QR Code — prefer embedded data URL so iframe/Electron print always shows it
+    const renderQRCode = (_text: string) => {
         return (
-            <div className="flex flex-col items-start px-2">
-                <img src={qrUrl} alt="QR Code" className="w-14 h-14 mb-1" />
-                <div className="text-[10px] uppercase font-bold text-black-900">Scan to Verify</div>
+            <div className="result-print-qr flex flex-col items-start px-2">
+                <img
+                    src={qrDataUrl || qrRemoteUrl}
+                    alt="QR Code"
+                    className="result-qr-img w-14 h-14 mb-1"
+                    crossOrigin="anonymous"
+                />
+                <div className="text-[12px] uppercase font-bold text-black-900">Scan to Verify</div>
             </div>
         );
     };
@@ -321,8 +550,8 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3 text-red-800 dark:text-red-400 print:hidden shadow-sm">
                             <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
                             <div>
-                                <h3 className="font-bold text-sm">Results Locked (Unpaid Balance)</h3>
-                                <p className="text-xs mt-1 font-semibold">
+                                <h3 className="font-bold text-base">Results Locked (Unpaid Balance)</h3>
+                                <p className="text-sm mt-1 font-semibold">
                                     This patient is registered as a walk-in and has an outstanding balance of **{firstResult.test_order?.lab?.currency || '₦'}{balanceDue.toLocaleString()}**. 
                                     Results cannot be printed, downloaded, or shared until the balance is fully paid.
                                 </p>
@@ -334,8 +563,8 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         <div className="mb-6 p-4 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-start gap-3 text-red-800 dark:text-red-400 print:hidden shadow-sm">
                             <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
                             <div>
-                                <h3 className="font-bold text-sm">Results Locked (Hospital Blocked)</h3>
-                                <p className="text-xs mt-1 font-semibold">
+                                <h3 className="font-bold text-base">Results Locked (Hospital Blocked)</h3>
+                                <p className="text-sm mt-1 font-semibold">
                                     Access to these results is currently restricted by your lab administrator because the referring hospital is blocked.
                                 </p>
                             </div>
@@ -351,6 +580,57 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         </div>
                     )}
 
+                    {lab?.show_amended_indicator !== false && results.some((r) => r.is_amended) && (
+                        <div className="mb-4 rounded-lg border-2 border-amber-500 bg-amber-50 px-4 py-3 text-amber-950 print:border print:border-black print:bg-white">
+                            <p className="text-sm font-black uppercase tracking-wide">
+                                Amended Report — Revision {Math.max(...results.map((r) => r.revision || 1))}
+                            </p>
+                            {results
+                                .filter((r) => r.is_amended && r.amendment_reason)
+                                .map((r) => (
+                                    <p key={`amd-${r.id}`} className="mt-1 text-xs">
+                                        <strong>{r.test_order?.test?.test_name}:</strong> {r.amendment_reason}
+                                    </p>
+                                ))}
+                            <p className="mt-1 text-[11px] font-semibold">Previous values are retained in amendment history. Re-verify after changes.</p>
+                        </div>
+                    )}
+
+                    {openCriticalAlerts.length > 0 && (
+                        <div className="mb-6 p-4 bg-red-600 text-white rounded-lg print:hidden shadow-sm">
+                            <div className="flex items-start gap-3">
+                                <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+                                <div className="flex-1">
+                                    <h3 className="font-bold text-base uppercase tracking-wide">Critical / Panic Value — Action Required</h3>
+                                    <ul className="mt-2 space-y-2 text-sm">
+                                        {openCriticalAlerts.map((alert) => (
+                                            <li key={alert.id} className="flex flex-wrap items-center justify-between gap-2 bg-white/10 rounded px-3 py-2">
+                                                <span>
+                                                    <strong>{alert.analyte || alert.test_name}</strong>
+                                                    {': '}
+                                                    {alert.result_value} ({alert.flag === 'L' ? 'Critical Low' : 'Critical High'})
+                                                </span>
+                                                {canAckCritical && (
+                                                    <button
+                                                        type="button"
+                                                        className="rounded bg-white px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-50"
+                                                        onClick={() => {
+                                                            setAckAlert(alert);
+                                                            ackForm.setData({ notified_to: '', ack_note: '' });
+                                                            ackForm.clearErrors();
+                                                        }}
+                                                    >
+                                                        Acknowledge
+                                                    </button>
+                                                )}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {/* BROWSER PRINT ONLY: Native Table Structure to Repeat Header/Footer Space Without Repeating Signatures */}
                     <table className="block print:table w-full border-none">
                         <thead className="hidden print:table-header-group border-none">
@@ -361,7 +641,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         <tfoot className="hidden print:table-footer-group border-none">
                             <tr className="border-none"><td className="border-none p-0 align-bottom relative">
                                 <div style={{ height: `${lab?.web_margin_bottom || '4.5'}cm`, position: 'relative' }} className="w-full">
-                                    <div style={{ position: 'absolute', bottom: '10px', right: '20px', fontSize: '10px', fontWeight: 'bold', color: '#374151', backgroundColor: 'rgba(255,255,255,0.7)', padding: '2px 6px', borderRadius: '4px' }}>
+                                    <div style={{ position: 'absolute', bottom: '10px', right: '20px', fontSize: '8px', fontWeight: 'bold', color: '#000', backgroundColor: 'rgba(255,255,255,0.7)', padding: '2px 6px', borderRadius: '4px' }}>
                                         {order_number}
                                     </div>
                                 </div>
@@ -372,31 +652,36 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                 <div className="print-body-content">
 
                                     <div className="mb-6 flex justify-between items-center print:hidden">
-                                        <Link
-                                            href={route('test-results.index')}
-                                            className="inline-flex items-center text-xs text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
-                                        >
-                                            <ArrowLeft className="h-4 w-4 mr-1" />
-                                            Back to Results
-                                        </Link>
+                                        <div className="flex flex-wrap items-center gap-3">
+                                            <Link
+                                                href={route('test-results.index')}
+                                                className="inline-flex items-center text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
+                                            >
+                                                <ArrowLeft className="h-4 w-4 mr-1" />
+                                                Back to Results
+                                            </Link>
+                                            <Link
+                                                href={route('test-results.standard', order_number)}
+                                                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-800 shadow-sm hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                                            >
+                                                <FileSpreadsheet className="h-4 w-4" />
+                                                Standard Report
+                                            </Link>
+                                        </div>
                                         <div className="flex flex-wrap gap-2">
                                             {(!allVerified && (
-                                                auth.user.role === 'admin' ||
-                                                auth.user.role === 'pathologist' ||
-                                                (auth.user as any).permissions?.includes('results.enter')
+                                                canEditResults
                                             )) && (
                                                 <Link
                                                     href={route('test-orders.show-batch', order_number)}
-                                                    className="inline-flex items-center px-3 py-1.5 border border-indigo-300 dark:border-indigo-700 text-xs font-bold text-indigo-700 dark:text-indigo-300 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+                                                    className="inline-flex items-center px-3 py-1.5 border border-indigo-300 dark:border-indigo-700 text-sm font-bold text-indigo-700 dark:text-indigo-300 rounded hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
                                                 >
                                                     <Pencil className="h-3.5 w-3.5 mr-1" />
                                                     Edit Results
                                                 </Link>
                                             )}
                                             {(!allVerified && !results.every(r => r.verified_at) && (
-                                                auth.user.role === 'admin' ||
-                                                auth.user.role === 'pathologist' ||
-                                                (auth.user as any).permissions?.includes('results.verify')
+                                                canVerifyResults
                                             )) && (
                                                     <PrimaryButton
                                                         type="button"
@@ -407,6 +692,16 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                         Verify All
                                                     </PrimaryButton>
                                                 )}
+                                            {canUpdateOwnSignature && (
+                                                <SecondaryButton
+                                                    type="button"
+                                                    onClick={handleSignatureClick}
+                                                    title="Update your report signature"
+                                                >
+                                                    <Upload className="h-4 w-4 mr-2" />
+                                                    Signature
+                                                </SecondaryButton>
+                                            )}
                                             {canPrint && (
                                                 <SecondaryButton onClick={handlePrint} title="Print Report">
                                                     <Printer className="h-4 w-4" />
@@ -414,19 +709,26 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                             )}
                                             {canDownload && (
                                                 <>
-                                                    <PrimaryButton onClick={handleDownload} title="Download PDF">
-                                                        <Download className="h-4 w-4" />
-                                                    </PrimaryButton>
-                                                    <SecondaryButton onClick={handleWhatsAppShare} className="bg-green-500 hover:bg-green-600 border-green-500 text-white" title="Share via WhatsApp">
-                                                        <Share2 className="h-4 w-4 mr-2" />
-                                                        WhatsApp
+                                                    <SecondaryButton onClick={handleDownload} title="Download PDF">
+                                                        <Download className="h-4 w-4 text-gray-700 dark:text-gray-200" strokeWidth={2.25} />
                                                     </SecondaryButton>
+                                                    {!isDesktopApp && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleWhatsAppShare}
+                                                            title="Share via WhatsApp"
+                                                            className="inline-flex items-center gap-1.5 rounded-md border border-green-600 bg-green-600 px-3 py-2 text-xs font-semibold uppercase tracking-widest text-white shadow-sm hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
+                                                        >
+                                                            <Share2 className="h-4 w-4 shrink-0 text-white" />
+                                                            <span>WhatsApp</span>
+                                                        </button>
+                                                    )}
                                                 </>
                                             )}
                                         </div>
                                     </div>
 
-                                    <div className="bg-white shadow-sm sm:rounded-lg overflow-hidden print:shadow-none relative">
+                                    <div className="bg-white shadow-sm sm:rounded-lg overflow-hidden print:shadow-none print:rounded-none relative">
                                         {/* Header Image or Fallback */}
                                         <div className="bg-white p-0 print:hidden text-center mb-6">
                                             {lab?.header_url ? (
@@ -434,7 +736,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                             ) : (
                                                 <div className="text-center">
                                                     <h1 className="text-2xl font-bold text-blue-700">{lab?.name || 'GLOBAL DIAGNOSTICS'}</h1>
-                                                    <p className="text-xs text-black-900 uppercase tracking-widest">Laboratory Diagnostic Report</p>
+                                                    <p className="text-[12px] text-black-900 uppercase tracking-widest">Laboratory Diagnostic Report</p>
                                                 </div>
                                             )}
                                         </div>
@@ -444,26 +746,26 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                             {/* Header Info (Screen Only) */}
                                             <div className="print:hidden  flex justify-between items-start">
                                                 <div>
-                                                    <h1 className="text-lg font-bold text-gray-900 flex items-center">
+                                                    <h1 className="text-xl font-bold text-black flex items-center">
                                                         <FileText className="mr-3 h-6 w-6 text-indigo-500" />
                                                         Patient Report
                                                     </h1>
-                                                    <p className="mt-1 text-xs text-black-900 dark:text-gray-400">
+                                                    <p className="mt-1 text-sm text-black">
                                                         Ref: <span className="font-mono font-medium">{order_number}</span>
                                                     </p>
                                                 </div>
                                                 <div className="text-right">
                                                     {results.every(r => r.verified_at) ? (
                                                         <div className="flex flex-col items-end">
-                                                            <span className="flex items-center px-3 py-1 rounded-full text-xs font-bold bg-green-800 text-gray-100 dark:bg-green-900/200 dark:text-white-800">
+                                                            <span className="flex items-center px-3 py-1 rounded-full text-sm font-bold bg-green-800 text-gray-100 dark:bg-green-900/200 dark:text-white-800">
                                                                 <Shield className="h-3 w-3 mr-1" /> VERIFIED
                                                             </span>
-                                                            <span className="text-xs text-white-900 mt-1">
+                                                            <span className="text-sm text-white-900 mt-1">
                                                                 {formatDate(new Date(Math.max(...results.map(r => new Date(r.verified_at!).getTime()))))}
                                                             </span>
                                                         </div>
                                                     ) : (
-                                                        <span className="flex items-center px-3 py-1 rounded-full text-xs font-bold bg-gray-100 text-white-800 dark:bg-gray-900/30 dark:text-white-400">
+                                                        <span className="flex items-center px-3 py-1 rounded-full text-sm font-bold bg-gray-100 text-white-800 dark:bg-gray-900/30 dark:text-white-400">
                                                             <Activity className="h-3 w-3 mr-1" /> PRELIMINARY
                                                         </span>
                                                     )}
@@ -473,7 +775,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                             {/* Patient & Order Details Grid */}
                                             <div className="grid grid-cols-2 gap-5 pb-2 pt-1 rounded-xl print:bg-white print:p-0">
                                                 <div>
-                                                    <div className="text-[12px] leading-relaxed text-gray-900">
+                                                    <div className="text-[12px] leading-relaxed text-black">
                                                         <div><strong>Patient Name:</strong> {firstResult.test_order?.patient?.first_name} {firstResult.test_order?.patient?.last_name}</div>
                                                         <div><strong>Patient ID:</strong> <span className="font-mono">{firstResult.test_order?.patient?.patient_id}</span></div>
                                                         <div><strong>Gender / Age:</strong> {firstResult.test_order?.patient?.sex || 'N/A'} / {age}</div>
@@ -494,7 +796,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                     </div>
                                                 </div>
                                                 <div>
-                                                    <div className="text-[12px] leading-relaxed text-gray-900">
+                                                    <div className="text-[12px] leading-relaxed text-black">
                                                         <div><strong>Order Number:</strong> <span className="font-mono">{order_number}</span></div>
                                                         <div><strong>Sample Type:</strong> {firstResult.test_order?.sample_type || 'N/A'}</div>
                                                         <div><strong>Date Ordered:</strong> {formatDate(firstResult.test_order.ordered_at)}</div>
@@ -506,7 +808,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                             {/* Results Table */}
                                             <div className="overflow-hidden">
                                                 <div className="flex justify-between items-center mb-4 print:hidden">
-                                                    <h1 className="text-center text-lg font-bold mb-0">Laboratory Report</h1>
+                                                    <h1 className="text-center text-[20px] font-bold mb-0">Laboratory Report</h1>
                                                     <label className="flex items-center text-sm cursor-pointer hover:bg-gray-50 px-2 py-1 rounded">
                                                         <input 
                                                             type="checkbox" 
@@ -517,7 +819,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                         Select All
                                                     </label>
                                                 </div>
-                                                <h1 className="hidden print:block text-center text-lg font-bold mb-4">Laboratory Report</h1>
+                                                <h1 className="hidden print:block text-center text-[20px] font-bold mb-4">Laboratory Report</h1>
                                                 <table className="min-w-full result-table table-fixed break-words">
                                                     <colgroup>
                                                         <col style={{ width: '33.33%' }} />
@@ -526,9 +828,9 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                     </colgroup>
                                                     <thead>
                                                         <tr className="bg-white">
-                                                            <th className="py-2 pr-6 text-left text-xs font-bold text-black dark:text-gray-300 uppercase tracking-widest group-header break-words">Test Parameter</th>
-                                                            <th className="px-6 py-2 text-left text-xs font-bold text-black dark:text-gray-300 uppercase tracking-widest group-header break-words">Result</th>
-                                                            <th className="px-6 py-2 text-right text-xs font-bold text-black dark:text-gray-300 uppercase tracking-widest group-header break-words">Ref Value/Unit</th>
+                                                            <th className="py-2 pr-6 text-left text-[12px] font-bold text-black uppercase tracking-widest group-header break-words">Test Parameter</th>
+                                                            <th className="px-6 py-2 text-left text-[12px] font-bold text-black uppercase tracking-widest group-header break-words">Result</th>
+                                                            <th className="px-6 py-2 text-right text-[12px] font-bold text-black uppercase tracking-widest group-header break-words">Ref Value/Unit</th>
                                                         </tr>
                                                     </thead>
                                                         {results.map((res) => {
@@ -537,9 +839,9 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                             return (
                                                                 <tbody key={res.id} className={`bg-white ${!isSelected ? 'print:hidden opacity-50' : ''}`}>
                                                                     <tr className={isChildTest ? 'bg-white' : 'bg-white'}>
-                                                                        <td className={`py-2 pr-6 whitespace-normal break-words text-xs uppercase ${isChildTest
-                                                                                ? 'font-bold text-black dark:text-gray-200 italic'
-                                                                                : 'font-bold text-black dark:text-gray-100'
+                                                                        <td className={`py-2 pr-6 whitespace-normal break-words text-[14px] uppercase ${isChildTest
+                                                                                ? 'font-bold text-black italic'
+                                                                                : 'font-bold text-black'
                                                                             }`}>
                                                                             <div className="flex items-center gap-2">
                                                                                 <input 
@@ -551,18 +853,23 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                                                 {res.test_order?.test?.test_name}
                                                                             </div>
                                                                         </td>
-                                                                        <td className={`px-6 py-2 whitespace-pre-wrap break-words text-xs font-bold text-left ${res.is_abnormal ? 'text-red-600' : 'text-black dark:text-gray-200'}`}>
+                                                                        <td className={`px-6 py-2 whitespace-pre-wrap break-words text-[14px] font-bold text-left ${res.is_abnormal ? 'text-red-600' : 'text-black'}`}>
                                                                             <div className="flex items-center justify-start gap-2">
                                                                                 {res.result_value?.replace(/ \((High|Low)\)/, '') || ''}
 
+                                                                                {res.is_critical && (
+                                                                                    <span className="inline-flex items-center rounded bg-red-700 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide text-white">
+                                                                                        Critical
+                                                                                    </span>
+                                                                                )}
                                                                                 {res.is_abnormal && (
-                                                                                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-100 text-[10px] font-black text-red-700 animate-pulse">
+                                                                                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-100 text-xs font-black text-red-700 animate-pulse">
                                                                                         {res.result_value?.includes('(High)') ? 'H' : res.result_value?.includes('(Low)') ? 'L' : '!'}
                                                                                     </span>
                                                                                 )}
                                                                             </div>
                                                                         </td>
-                                                                        <td className="px-6 py-2 whitespace-normal break-words text-xs font-bold text-black dark:text-gray-200 text-right">
+                                                                        <td className="px-6 py-2 whitespace-normal break-words text-[14px] font-bold text-black text-right">
                                                                             {res.reference_range || ''} {res.units || ''}
                                                                         </td>
                                                                     </tr>
@@ -606,32 +913,32 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                                             return (
                                                                                 <React.Fragment key={`${res.id}-sub-${key}`}>
                                                                                     <tr className="border-none">
-                                                                                        <td className="py-1 pr-6 text-xs font-bold text-black dark:text-gray-200 italic whitespace-normal break-words">
+                                                                                        <td className="py-1 pr-6 text-[14px] font-bold text-black italic whitespace-normal break-words">
                                                                                             {displayName}
                                                                                         </td>
-                                                                                        <td className={`px-6 py-1 text-xs font-bold whitespace-pre-wrap break-words text-left ${sub.is_abnormal ? 'text-red-600' : 'text-black dark:text-gray-200'}`}>
+                                                                                        <td className={`px-6 py-1 text-[14px] font-bold whitespace-pre-wrap break-words text-left ${sub.is_abnormal ? 'text-red-600' : 'text-black'}`}>
                                                                                             {sub.value}
                                                                                         </td>
-                                                                                        <td className="px-6 py-1 text-xs font-semibold text-black dark:text-gray-200 text-right whitespace-normal break-words">
+                                                                                        <td className="px-6 py-1 text-[14px] font-semibold text-black text-right whitespace-normal break-words">
                                                                                             {sub.reference_range || sub.reference_value || ''} {sub.units || ''}
                                                                                         </td>
                                                                                     </tr>
                                                                                     {sub.additional_ranges?.map((ar: any, i: number) => (
                                                                                         <tr key={`${res.id}-sub-${key}-ar-${i}`} className="border-none">
-                                                                                            <td className="py-1 pr-6 text-xs"></td>
+                                                                                            <td className="py-1 pr-6 text-[14px]"></td>
                                                                                             <td></td>
-                                                                                            <td className="px-6 py-1 text-xs text-gray-500 text-right whitespace-normal break-words">
+                                                                                            <td className="px-6 py-1 text-[14px] text-black text-right whitespace-normal break-words">
                                                                                                 {ar.range || ar.reference_range || ''} {ar.units || ''}
                                                                                             </td>
                                                                                         </tr>
                                                                                     ))}
                                                                                     {sub.child_results?.map((child: any, i: number) => (
                                                                                         <tr key={`${res.id}-sub-${key}-child-${i}`} className="border-none">
-                                                                                            <td className="py-1 pr-6 text-xs text-gray-600 italic"></td>
-                                                                                            <td className={`px-6 py-1 text-xs font-bold whitespace-pre-wrap break-words text-left ${child.is_abnormal ? 'text-red-600' : 'text-gray-900'}`}>
+                                                                                            <td className="py-1 pr-6 text-[14px] text-black italic"></td>
+                                                                                            <td className={`px-6 py-1 text-[14px] font-bold whitespace-pre-wrap break-words text-left ${child.is_abnormal ? 'text-red-600' : 'text-black'}`}>
                                                                                                 {child.value}
                                                                                             </td>
-                                                                                            <td className="px-6 py-1 text-xs font-semibold text-gray-900 dark:text-gray-200 text-right whitespace-normal break-words">
+                                                                                            <td className="px-6 py-1 text-[14px] font-semibold text-black text-right whitespace-normal break-words">
                                                                                                 {child.reference_range || child.reference_value || ''} {child.units || ''}
                                                                                             </td>
                                                                                         </tr>
@@ -655,8 +962,8 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                                         if (isolates.length === 0) return null;
                                                                         return (
                                                                             <tr className="border-none">
-                                                                                <td className="py-2 pr-6 text-xs font-bold italic text-indigo-900 dark:text-indigo-100 uppercase align-top">Culture Isolate</td>
-                                                                                <td className="px-6 py-2 text-xs font-bold italic text-gray-900 text-left whitespace-pre-wrap break-words align-top">
+                                                                                <td className="py-2 pr-6 text-[14px] font-bold italic text-black uppercase align-top">Culture Isolate</td>
+                                                                                <td className="px-6 py-2 text-[14px] font-bold italic text-black text-left whitespace-pre-wrap break-words align-top">
                                                                                     {isolates.map((s, i) => (
                                                                                         <div key={i}>
                                                                                             {s.label}{s.val ? ` (${s.val})` : ''}
@@ -684,8 +991,8 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                                         if (testSensitivities.length === 0) return null;
                                                                         return (
                                                                             <tr className="border-none">
-                                                                                <td className="py-2 pr-6 text-xs font-bold text-indigo-900 dark:text-indigo-100 uppercase align-top whitespace-normal break-words">Sensitivity</td>
-                                                                                <td className="px-6 py-2 text-xs font-bold text-gray-900 text-left whitespace-pre-wrap break-words align-top">
+                                                                                <td className="py-2 pr-6 text-[14px] font-bold text-black uppercase align-top whitespace-normal break-words">Sensitivity</td>
+                                                                                <td className="px-6 py-2 text-[14px] font-bold text-black text-left whitespace-pre-wrap break-words align-top">
                                                                                     {testSensitivities.map((s, i) => (
                                                                                         <span key={i}>
                                                                                             {s.label}[{s.val}]{i < testSensitivities.length - 1 ? ', ' : ''}
@@ -710,9 +1017,9 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                     const isSelected = selectedTests.includes(res.id);
                                                     return (
                                                         <div key={`note-${res.id}`} className={`py-2 ${!isSelected ? 'print:hidden opacity-50' : ''}`}>
-                                                            <div
-                                                                className="text-xs text-gray-900 dark:text-gray-900 prose dark:prose-invert max-w-none prose-sm"
-                                                                dangerouslySetInnerHTML={{ __html: res.notes || '' }}
+                                                            <SafeHtml
+                                                                className="text-[12px] text-black prose max-w-none prose-sm [&_*]:!text-black"
+                                                                html={res.notes || ''}
                                                             />
                                                         </div>
                                                     );
@@ -724,11 +1031,14 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                             <div className="hidden print:block w-full pt-8 mt-8 pb-4" style={{ pageBreakInside: 'avoid' }}>
                                                 {/* Copy of signature and QR Code section */}
                                                 {(() => {
-                                                    const signaturePath = verifiedBy?.signature_path;
-                                                    const signerName = verifiedBy ? `${verifiedBy.first_name} ${verifiedBy.last_name}` : null;
-                                                    const dept = firstResult.test_order?.test?.department?.toLowerCase() || '';
+                                                    const deptRaw = firstResult.test_order?.test?.department || '';
+                                                    const dept = deptRaw.toLowerCase();
                                                     const cat = (firstResult.test_order?.test as any)?.category?.name?.toLowerCase() || '';
-                                                    
+                                                    const mode = resolveSignatoryMode(deptRaw);
+                                                    // Show dual pad whenever lab mode is dual and verified.
+                                                    // Analysed slot uses enteredBy when present.
+                                                    const useDual = mode === 'dual' && !!verifiedBy;
+
                                                     let shouldHideSignatureBlock = false;
                                                     if (lab?.hidden_signature_departments && Array.isArray(lab.hidden_signature_departments)) {
                                                         const rule = lab.hidden_signature_departments.find(
@@ -738,13 +1048,40 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                             if (rule.hide_when_verified) {
                                                                 shouldHideSignatureBlock = true;
                                                             } else {
-                                                                // If hide_when_verified is false, hide it ONLY if not verified.
                                                                 shouldHideSignatureBlock = !verifiedBy;
                                                             }
                                                         }
                                                     }
 
                                                     const direction = dept.includes('x-ray') || dept.includes('radiology') || dept.includes('scan') || cat.includes('radiology') || cat.includes('x-ray') ? 'flex-row-reverse' : 'flex-row';
+
+                                                    const padSrc = lab?.signature_pad_url || '/signature-pad.svg';
+                                                    const verifiedAtDates = results
+                                                        .map((r) => r.verified_at)
+                                                        .filter(Boolean)
+                                                        .map((d) => new Date(d as string).getTime());
+                                                    const verifiedDateLabel =
+                                                        verifiedAtDates.length > 0
+                                                            ? formatDate(new Date(Math.max(...verifiedAtDates)))
+                                                            : null;
+
+                                                    const renderInk = (
+                                                        user: { first_name: string; last_name: string; signature_path?: string } | null | undefined,
+                                                        heightClass: string,
+                                                    ) => {
+                                                        if (!user) return null;
+                                                        const name = `${user.first_name} ${user.last_name}`;
+                                                        if (user.signature_path) {
+                                                            return (
+                                                                <img
+                                                                    src={`/storage/${user.signature_path}`}
+                                                                    alt=""
+                                                                    className={`${heightClass} max-w-[140px] object-contain`}
+                                                                />
+                                                            );
+                                                        }
+                                                        return <span className="font-script text-sm text-black">{name}</span>;
+                                                    };
 
                                                     return (
                                                         <div className={`mb-2 flex w-full items-end justify-between pt-2 ${direction}`}>
@@ -753,23 +1090,58 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                                             </div>
 
                                                             {!shouldHideSignatureBlock && (
-                                                            <div className="w-64 text-center relative flex flex-col items-center pt-10">
-                                                                <div className="w-full">
-                                                                    <p className="text-[9px] uppercase font-bold text-black pt-1 px-4 inline-block border-t border-black">
-                                                                        MED. LAB. SCIENTIST.
-                                                                    </p>
+                                                                <div className={`flex flex-col items-end ${useDual ? 'mr-14' : '-mr-7'}`}>
+                                                                    {useDual ? (
+                                                                        /* Dual pad: layers sit on SVG lines (40% / 56% / 72%) */
+                                                                        <div
+                                                                            className="relative w-[196px] overflow-hidden"
+                                                                            style={{ aspectRatio: '280 / 100' }}
+                                                                        >
+                                                                            <img
+                                                                                src={padSrc}
+                                                                                alt=""
+                                                                                className="absolute inset-0 h-full w-full object-fill pointer-events-none"
+                                                                            />
+                                                                            <div className="absolute left-6 right-1 top-[18%] z-10 flex h-[22%] items-end justify-center leading-none translate-x-2">
+                                                                                {renderInk(enteredBy, 'h-6')}
+                                                                            </div>
+                                                                            <div className="absolute left-6 right-1 top-[40%] z-10 flex h-[16%] items-end justify-center leading-none translate-x-2">
+                                                                                {renderInk(verifiedBy, 'h-6')}
+                                                                            </div>
+                                                                            {verifiedDateLabel && (
+                                                                                <p className="absolute left-6 right-1 top-[68%] z-10 flex h-[18%] items-center justify-center text-center text-[8px] font-semibold leading-none text-black tracking-wide translate-x-2">
+                                                                                    {verifiedDateLabel}
+                                                                                </p>
+                                                                            )}
+                                                                        </div>
+                                                                    ) : verifiedBy ? (
+                                                                        <>
+                                                                            {/* Single: further right, clears footer — no pad/underline */}
+                                                                            <div className="flex w-[180px] justify-center px-1 pb-1">
+                                                                                {renderInk(verifiedBy, 'h-14')}
+                                                                            </div>
+                                                                            <p className="text-[10px] uppercase font-bold text-black pt-1 px-1 inline-block">
+                                                                                Med. Lab. Scientist.
+                                                                            </p>
+                                                                            {verifiedDateLabel && (
+                                                                                <p className="mt-1 text-[10px] font-semibold text-black tracking-wide">
+                                                                                    Date Verified: {verifiedDateLabel}
+                                                                                </p>
+                                                                            )}
+                                                                        </>
+                                                                    ) : (
+                                                                        <div className="w-48 text-center">
+                                                                            <p className="text-xs uppercase font-bold text-black pt-1 px-2 inline-block">
+                                                                                MED. LAB. SCIENTIST.
+                                                                            </p>
+                                                                            {verifiedDateLabel && (
+                                                                                <p className="mt-1 text-[10px] font-semibold text-black tracking-wide">
+                                                                                    Date Verified: {verifiedDateLabel}
+                                                                                </p>
+                                                                            )}
+                                                                        </div>
+                                                                    )}
                                                                 </div>
-
-                                                                {signaturePath ? (
-                                                                    <div className="absolute top-0 left-0 right-0 flex justify-center pointer-events-none z-[9999]">
-                                                                        <img src={`/storage/${signaturePath}`} alt="Signature" className="h-24 max-w-[200px] object-contain" />
-                                                                    </div>
-                                                                ) : verifiedBy ? (
-                                                                    <div className="absolute top-0 left-0 right-0 flex justify-center pointer-events-none z-[9999]">
-                                                                        <span className="font-script text-3xl text-black">{signerName}</span>
-                                                                    </div>
-                                                                ) : null}
-                                                            </div>
                                                             )}
                                                         </div>
                                                     );
@@ -782,14 +1154,14 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                                             {lab?.footer_url ? (
                                                 <>
                                                     <img src={lab.footer_url} alt="Footer" className="w-full max-h-48 object-contain" />
-                                                    <div className="absolute bottom-2 right-4 text-xs font-bold text-gray-500 bg-white/70 px-2 py-1 rounded shadow-sm">
+                                                    <div className="absolute bottom-2 right-4 text-xs font-bold text-black bg-white/70 px-2 py-1 rounded shadow-sm">
                                                         {order_number}
                                                     </div>
                                                 </>
                                             ) : (
-                                                <div className="text-center text-xs text-gray-100">
+                                                <div className="text-center text-xs text-black">
                                                     <p>{lab?.name || 'Global Diagnostics'} | {lab?.address}</p>
-                                                    <p className="mt-1 font-bold text-gray-400">ID: {order_number}</p>
+                                                    <p className="mt-1 font-bold text-black">ID: {order_number}</p>
                                                 </div>
                                             )}
                                         </div>
@@ -815,8 +1187,8 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
 
                     <form onSubmit={handleSignatureSubmit} className="space-y-4">
                         <div className="bg-indigo-50 dark:bg-indigo-900/10 p-4 rounded-lg border border-indigo-100 dark:border-indigo-900/30 mb-4">
-                            <p className="text-xs text-indigo-700 dark:text-indigo-300">
-                                This signature will be used on all lab reports you verify. Please use a clear signature on a white or transparent background.
+                            <p className="text-sm text-indigo-700 dark:text-indigo-300">
+                                This signature appears on lab reports you enter or verify. Use a clear signature on a white or transparent background.
                             </p>
                         </div>
 
@@ -825,9 +1197,9 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                             <input
                                 id="signature"
                                 type="file"
-                                className="mt-1 block w-full text-xs text-black-900 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                                className="mt-1 block w-full text-sm text-black-900 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
                                 onChange={(e) => setData('signature', e.target.files ? e.target.files[0] : null)}
-                                accept="image/*"
+                                accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
                                 required
                             />
                             <InputError message={errors.signature} className="mt-2" />
@@ -839,6 +1211,69 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                             </SecondaryButton>
                             <PrimaryButton disabled={processing}>
                                 {processing ? 'Uploading...' : 'Upload Signature'}
+                            </PrimaryButton>
+                        </div>
+                    </form>
+                </div>
+            </Modal>
+
+            {/* Critical Value Acknowledgement */}
+            <Modal show={!!ackAlert} onClose={() => setAckAlert(null)}>
+                <div className="p-6">
+                    <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100 mb-2 flex items-center">
+                        <AlertTriangle className="mr-2 h-5 w-5 text-red-600" />
+                        Acknowledge Critical Value
+                    </h2>
+                    {ackAlert && (
+                        <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+                            <strong>{ackAlert.analyte || ackAlert.test_name}</strong>: {ackAlert.result_value}{' '}
+                            ({ackAlert.flag === 'L' ? 'Critical Low' : 'Critical High'})
+                        </p>
+                    )}
+                    <form
+                        className="space-y-4"
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            if (!ackAlert) return;
+                            ackForm.post(route('critical-alerts.acknowledge', ackAlert.id), {
+                                preserveScroll: true,
+                                onSuccess: () => {
+                                    setAckAlert(null);
+                                    ackForm.reset();
+                                },
+                            });
+                        }}
+                    >
+                        <div>
+                            <InputLabel htmlFor="notified_to" value="Clinician / Person Notified" />
+                            <input
+                                id="notified_to"
+                                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                                value={ackForm.data.notified_to}
+                                onChange={(e) => ackForm.setData('notified_to', e.target.value)}
+                                required
+                                placeholder="Name / phone / role"
+                            />
+                            <InputError message={ackForm.errors.notified_to} className="mt-2" />
+                        </div>
+                        <div>
+                            <InputLabel htmlFor="ack_note" value="Note (optional)" />
+                            <textarea
+                                id="ack_note"
+                                className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                                rows={3}
+                                value={ackForm.data.ack_note}
+                                onChange={(e) => ackForm.setData('ack_note', e.target.value)}
+                                placeholder="Read-back, time called, instructions…"
+                            />
+                            <InputError message={ackForm.errors.ack_note} className="mt-2" />
+                        </div>
+                        <div className="flex justify-end gap-3">
+                            <SecondaryButton type="button" onClick={() => setAckAlert(null)}>
+                                Cancel
+                            </SecondaryButton>
+                            <PrimaryButton disabled={ackForm.processing} className="bg-red-600 hover:bg-red-700">
+                                {ackForm.processing ? 'Saving…' : 'Confirm Acknowledgement'}
                             </PrimaryButton>
                         </div>
                     </form>
@@ -868,34 +1303,67 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
 
             {/* Print Styles Override */}
             <style>{`
+                .print-body-content, .print-body-content * {
+                    color: #000 !important;
+                }
+                .print-body-content .text-red-600,
+                .print-body-content .abnormal {
+                    color: #dc2626 !important;
+                }
+
+                @page {
+                    size: A4 portrait;
+                    margin: 0;
+                }
+                @page {
+                    @top-left { content: none; }
+                    @top-center { content: none; }
+                    @top-right { content: none; }
+                    @bottom-left { content: none; }
+                    @bottom-center { content: none; }
+                    @bottom-right { content: none; }
+                }
+
                 @media print {
-                    @page { 
-                        margin: 0mm !important; 
-                        padding: 0mm !important;
-                        size: A4 portrait; 
+                    /* Force hide ALL browser-generated headers/footers and keep root canvas pure white */
+                    html, html.dark, body, html.dark body, #app, #app > div, main {
+                        background: #ffffff !important;
+                        background-color: #ffffff !important;
+                        background-image: none !important;
+                        color-scheme: light !important;
                     }
-                    /* Force hide ALL browser-generated headers/footers */
                     html {
                         margin: 0 !important;
                         padding: 0 !important;
+                        width: 100% !important;
+                        min-width: 100% !important;
+                        overflow: visible !important;
                     }
                     body {
                         margin: 0 !important;
                         padding: 0 !important;
-                        background: white !important;
+                        width: 100% !important;
+                        min-width: 100% !important;
+                        overflow: visible !important;
+                        background: #ffffff !important;
                         -webkit-print-color-adjust: exact !important; 
                         print-color-adjust: exact !important; 
                         color-adjust: exact !important;
-                        line-height: 1.35 !important;
+                        line-height: 1.4 !important;
                         font-family: 'Helvetica', 'Arial', sans-serif !important;
                         font-size: 11px !important;
+                    }
+                    ::-webkit-scrollbar {
+                        display: none !important;
+                        width: 0 !important;
+                        height: 0 !important;
                     }
                     .print-body-content table td, 
                     .print-body-content table th {
                         font-size: 11px !important;
-                        line-height: 1.35 !important;
-                        padding-top: 2px !important;
-                        padding-bottom: 2px !important;
+                        line-height: 1.4 !important;
+                        padding-top: 3px !important;
+                        padding-bottom: 3px !important;
                     }
                     .print-body-content table th,
                     .print-body-content table td.px-6.py-2,
@@ -904,7 +1372,7 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         padding-bottom: 6px !important;
                     }
                     .print-body-content h1 {
-                        font-size: 11px !important;
+                        font-size: 14px !important;
                         text-transform: uppercase !important;
                         border-bottom: 1px solid #e5e7eb !important;
                         padding-bottom: 5px !important;
@@ -928,6 +1396,8 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         width: 100% !important;
                         max-width: none !important;
                         position: relative !important;
+                        background: #ffffff !important;
+                        background-color: #ffffff !important;
                         color: #000 !important;
                     }
                     .print-body-content {
@@ -949,6 +1419,18 @@ export default function Show({ auth, results, lab, order_number, hospitalBlocked
                         display: none !important; 
                     }
                     .print\:block { display: block !important; }
+                    .result-print-qr,
+                    .result-print-qr img {
+                        display: block !important;
+                        visibility: visible !important;
+                        -webkit-print-color-adjust: exact !important;
+                        print-color-adjust: exact !important;
+                    }
+                    .result-print-qr img {
+                        width: 56px !important;
+                        height: 56px !important;
+                        max-width: 56px !important;
+                    }
                     .bg-white { background-color: #ffffff !important; }
                     .min-h-screen { min-height: 0 !important; height: auto !important; }
 

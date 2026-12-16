@@ -10,6 +10,7 @@ class CultureIsolateController extends Controller
 {
     public function index()
     {
+        $this->authorize('catalog.manage');
         $cultureIsolates = CultureIsolate::latest()->paginate(15);
         return Inertia::render('CultureIsolates/Index', [
             'cultureIsolates' => $cultureIsolates
@@ -18,6 +19,7 @@ class CultureIsolateController extends Controller
 
     public function store(Request $request)
     {
+        $this->authorize('catalog.manage');
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'parasite_name' => 'nullable|string|max:255',
@@ -32,6 +34,7 @@ class CultureIsolateController extends Controller
 
     public function update(Request $request, CultureIsolate $cultureIsolate)
     {
+        $this->authorize('catalog.manage');
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'parasite_name' => 'nullable|string|max:255',
@@ -44,6 +47,7 @@ class CultureIsolateController extends Controller
 
     public function destroy(CultureIsolate $cultureIsolate)
     {
+        $this->authorize('catalog.manage');
         $cultureIsolate->delete();
 
         return redirect()->back()->with('success', 'Culture Isolate deleted successfully.');

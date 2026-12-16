@@ -37,25 +37,34 @@ class SubscriptionController extends Controller
         }
 
         // If running as Desktop App (NativePHP), we MUST verify the key with the live server.
-        if (env('NATIVEPHP_RUNNING', false)) {
-            $syncUrl = ($lab && $lab->sync_url) ? $lab->sync_url : env('SYNC_LIVE_SERVER_URL', 'https://somaxpert.com/api/sync');
+        if (\App\Support\DesktopRuntime::isDesktop()) {
+            $syncUrl = \App\Support\DesktopRuntime::resolveSyncUrl($lab);
             
             try {
-                $response = \Illuminate\Support\Facades\Http::timeout(30)->post("{$syncUrl}/activate", [
+                $caBundle = \App\Support\DesktopRuntime::caBundlePath();
+                $verifySsl = config('services.sync_ssl_verify', true);
+                $http = \Illuminate\Support\Facades\Http::timeout(30)->withOptions([
+                    'verify' => $verifySsl ? ($caBundle ?: true) : false,
+                ]);
+
+                $response = $http->post("{$syncUrl}/activate", [
                     'access_key' => $request->access_key,
                     'lab_sync_id' => $lab->sync_id,
                 ]);
 
                 if ($response->successful() && $response->json('status') === 'success') {
                     $newExpiry = Carbon::parse($response->json('new_expires_at'));
+                    $cloudSig = $response->json('license_signature');
                     
-                    // Secure the local SQLite database by signing the new expiration date
+                    // Secure the local SQLite database with cloud Ed25519 signature (or fallback HMAC)
                     $lab->update([
                         'expires_at' => $newExpiry,
                         'is_active' => true,
                     ]);
                     $lab->update([
-                        'license_signature' => $lab->generateLicenseSignature()
+                        'license_signature' => (is_string($cloudSig) && trim($cloudSig) !== '')
+                            ? trim($cloudSig)
+                            : $lab->generateLicenseSignature(),
                     ]);
 
                     return redirect()->back()->with('success', "Subscription extended by " . $response->json('duration_days') . " days. New expiry: " . $newExpiry->format('Y-m-d'));

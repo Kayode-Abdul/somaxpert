@@ -1,7 +1,7 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
     "name": "somaxpert",
-    "version": "1.9.0",
+    "version": "1.9.4",
     "description": "somaXpert LIMS Desktop Client",
     "author": "somaXpert",
     "private": true,
@@ -11,112 +11,178 @@
         "build": "tsc && vite build",
         "dev": "vite",
         "desktop:start": "electron .",
-        "desktop:build": "electron-builder"
+        "desktop:build": "electron-builder",
+        "desktop:installer": "bash build_desktop.sh",
+        "desktop:installer:mac": "bash build_desktop.sh mac",
+        "desktop:installer:win": "bash build_desktop.sh win"
     },
     "devDependencies": {
         "@headlessui/react": "^2.0.0",
         "@inertiajs/react": "^2.0.0",
         "@tailwindcss/forms": "^0.5.3",
-        "@tailwindcss/vite": "^4.0.0",
-        "@types/node": "^18.13.0",
+        "@tinymce/tinymce-react": "^6.3.0",
+        "@types/node": "^22.12.0",
         "@types/react": "^18.0.28",
         "@types/react-dom": "^18.0.10",
         "@vitejs/plugin-react": "^4.2.0",
         "autoprefixer": "^10.4.12",
         "axios": "^1.11.0",
         "concurrently": "^9.0.1",
-        "electron": "^43.7.9",
+        "electron": "^43.7.11",
         "electron-builder": "^26.15.3",
         "laravel-vite-plugin": "^2.0.0",
+        "lucide-react": "^0.562.0",
         "postcss": "^8.4.31",
         "react": "^18.2.0",
+        "react-barcode": "^1.6.1",
         "react-dom": "^18.2.0",
         "tailwindcss": "^3.2.1",
         "typescript": "^5.9.3",
         "vite": "^7.3.5"
     },
     "dependencies": {
-        "@tinymce/tinymce-react": "^6.3.0",
-        "electron-updater": "^6.8.9",
-        "lucide-react": "^0.562.0",
-        "react-barcode": "^1.6.1"
+        "electron-updater": "^6.8.9"
     },
     "build": {
-        "compression": "normal",
+        "compression": "store",
+        "npmRebuild": false,
+        "nodeGypRebuild": false,
+        "buildDependenciesFromSource": false,
         "directories": {
             "output": "dist"
         },
         "generateUpdatesFilesForAllChannels": false,
         "appId": "com.labcheckhub.somaxpert",
-        "artifactName": "somaxpert-${version}-${os}.${ext}",
+        "artifactName": "somaxpert-${version}-setup.${ext}",
         "asar": false,
         "productName": "somaXpert",
         "icon": "build/icon.png",
         "files": [
             "main.cjs",
+            "preload.cjs",
             "server.php",
             "artisan",
+            "composer.json",
             "app/**/*",
-            "bootstrap/**/*",
+            "bootstrap/app.php",
+            "bootstrap/providers.php",
             "config/**/*",
             "database/**/*",
             "!database/**/*.sqlite",
-            "!database/**/*.sqlite-shm",
-            "!database/**/*.sqlite-wal",
+            "!database/**/*.sqlite-*",
             "public/**/*",
-            "!public/downloads/**/*",
             "!public/hot",
-            "resources/**/*",
+            "!public/hot.*",
+            "!public/downloads{,/**/*}",
+            "!public/builds{,/**/*}",
+            "!public/test*.php",
+            "!public/hello.php",
+            "!public/storage{,/**/*}",
+            "build/icon.png",
+            "build/icon.icns",
+            "build/icon.ico",
+            "build/certs/cacert.pem",
+            "resources/views/**/*",
+            "resources/icons/**/*",
             "routes/**/*",
-            "storage/**/*",
             "vendor/**/*",
-            "!vendor/nativephp/electron/resources/js/node_modules/**/*",
-            "!vendor/nativephp/electron/resources/js/resources/**/*",
-            "!vendor/nativephp/electron/resources/js/dist/**/*",
-            ".env",
-            "composer.json",
-            "composer.lock"
+            "!vendor/nativephp/php-bin{,/**/*}",
+            "!vendor/nativephp/electron/resources{,/**/*}",
+            "!vendor/fakerphp{,/**/*}",
+            "!vendor/laravel/pint{,/**/*}",
+            "!vendor/laravel/sail{,/**/*}",
+            "!vendor/laravel/pail{,/**/*}",
+            "!vendor/laravel/breeze{,/**/*}",
+            "!vendor/**/{test,tests,Tests,docs,.github}{,/**/*}",
+            "!database/factories{,/**/*}",
+            "!**/*.zip",
+            "!node_modules/**/*",
+            "node_modules/electron-updater/**/*",
+            "node_modules/builder-util-runtime/**/*",
+            "node_modules/lazy-val/**/*",
+            "node_modules/lodash.escaperegexp/**/*",
+            "node_modules/lodash.isequal/**/*",
+            "node_modules/sax/**/*",
+            "node_modules/js-yaml/**/*",
+            "node_modules/argparse/**/*",
+            "node_modules/semver/**/*",
+            "node_modules/tiny-typed-emitter/**/*",
+            "node_modules/debug/**/*",
+            "node_modules/ms/**/*",
+            "node_modules/fs-extra/**/*",
+            "node_modules/graceful-fs/**/*",
+            "node_modules/jsonfile/**/*",
+            "node_modules/universalify/**/*"
         ],
-        "asarUnpack": [
-            "vendor/nativephp/php-bin/bin/**/*"
+        "extraResources": [
+            {
+                "from": "vendor/nativephp/php-bin/bin/${os}/${arch}",
+                "to": "php",
+                "filter": [
+                    "**/*",
+                    "!*.zip"
+                ]
+            }
         ],
         "mac": {
             "category": "public.app-category.medical",
             "icon": "build/icon.icns",
-            "artifactName": "somaxpert-${version}-${os}-${arch}.${ext}",
+            "artifactName": "somaXpert-${version}-mac.dmg",
+            "hardenedRuntime": true,
+            "gatekeeperAssess": false,
+            "entitlements": "build/entitlements.mac.plist",
+            "entitlementsInherit": "build/entitlements.mac.plist",
+            "minimumSystemVersion": "11.0",
+            "darkModeSupport": true,
             "target": [
-                {
-                    "target": "pkg",
-                    "arch": [
-                        "x64",
-                        "arm64"
-                    ]
-                },
                 {
                     "target": "dmg",
                     "arch": [
                         "x64",
                         "arm64"
                     ]
+                },
+                {
+                    "target": "zip",
+                    "arch": [
+                        "x64",
+                        "arm64"
+                    ]
+                }
+            ]
+        },
+        "dmg": {
+            "title": "somaXpert ${version}",
+            "icon": "build/icon.icns",
+            "background": null,
+            "contents": [
+                {
+                    "x": 130,
+                    "y": 220
+                },
+                {
+                    "x": 410,
+                    "y": 220,
+                    "type": "link",
+                    "path": "/Applications"
                 }
             ],
-            "files": [
-                "**/*",
-                "!public/hot",
-                "!vendor/nativephp/php-bin/bin/win/**/*",
-                "!vendor/nativephp/php-bin/bin/linux/**/*"
-            ]
+            "window": {
+                "width": 540,
+                "height": 380
+            }
         },
         "win": {
             "icon": "build/icon.ico",
+            "signAndEditExecutable": true,
+            "artifactName": "somaXpert-${version}-setup.exe",
             "target": [
-                "nsis"
-            ],
-            "files": [
-                "**/*",
-                "!public/hot",
-                "!vendor/nativephp/php-bin/bin/mac/**/*",
-                "!vendor/nativephp/php-bin/bin/linux/**/*"
+                {
+                    "target": "nsis",
+                    "arch": [
+                        "x64"
+                    ]
+                }
             ]
         },
         "nsis": {
@@ -130,8 +196,10 @@
             "uninstallDisplayName": "somaXpert",
             "installerIcon": "build/icon.ico",
             "uninstallerIcon": "build/icon.ico",
-            "runAfterFinish": true,
-            "deleteAppDataOnUninstall": false
+            "installerHeaderIcon": "build/icon.ico",
+            "runAfterFinish": false,
+            "deleteAppDataOnUninstall": false,
+            "include": "build/installer.nsh"
         },
         "pkg": {
             "installLocation": "/Applications",
@@ -150,5 +218,8 @@
                 "releaseType": "release"
             }
         ]
+    },
+    "optionalDependencies": {
+        "@rollup/rollup-win32-x64-msvc": "^4.68.8"
     }
 }

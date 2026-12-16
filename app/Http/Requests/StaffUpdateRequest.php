@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\LabUnique;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StaffUpdateRequest extends FormRequest
@@ -30,10 +31,10 @@ class StaffUpdateRequest extends FormRequest
                 'lowercase',
                 'email',
                 'max:255',
-                \Illuminate\Validation\Rule::unique('users')->ignore($this->route('staff')),
+                LabUnique::rule('users', 'email', LabUnique::ignoreId($this->route('staff'))),
             ],
             'role' => ['required', 'string', 'max:255'],
-            'signature' => ['nullable', 'image', 'max:2048'],
+            'signature' => \App\Support\ImageUpload::rules(false, 2048),
             'department' => ['nullable', 'string', 'max:255'],
             'is_active' => ['required', 'boolean'],
             'phone' => ['nullable', 'string', 'max:255'],
@@ -43,6 +44,8 @@ class StaffUpdateRequest extends FormRequest
             'bank_name' => ['nullable', 'string', 'max:255'],
             'account_number' => ['nullable', 'string', 'max:50'],
             'permissions' => ['nullable', 'array'],
+            'permissions.*' => ['string', 'max:100'],
+            'permissions_json' => ['nullable', 'string'],
         ];
     }
 }

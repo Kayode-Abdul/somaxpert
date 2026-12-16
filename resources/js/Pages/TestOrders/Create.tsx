@@ -12,7 +12,8 @@ import {
     Percent,
     Tag,
     Building2,
-    UserCircle
+    UserCircle,
+    Package,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -71,17 +72,36 @@ interface Test {
     subtest_definitions?: any[];
 }
 
-export default function Create({ auth, patients: initialPatients, hospitals, doctors, tests, hmos, classifications }: PageProps<{
+interface LabPackage {
+    id: number;
+    code: string;
+    name: string;
+    description?: string | null;
+    price_walk_in: string | number;
+    price_hmo: string | number;
+    price_doctor_referred: string | number;
+    items?: Array<{ test?: Test | null }>;
+}
+
+interface SelectedLine {
+    test: Test;
+    packageId?: number;
+    packageName?: string;
+}
+
+export default function Create({ auth, patients: initialPatients, hospitals, doctors, tests: initialTests, packages = [], hmos, classifications }: PageProps<{
     patients: Patient[];
     hospitals: Hospital[];
     doctors: Doctor[];
     tests: Test[];
+    packages?: LabPackage[];
     hmos: Hmo[];
     classifications: { id: number; name: string }[];
 }>) {
     const currency = auth?.user?.lab?.currency || '₦';
 
     const [patients, setPatients] = useState<Patient[]>(initialPatients);
+    const [tests, setTests] = useState<Test[]>(initialTests);
     const [showPatientModal, setShowPatientModal] = useState(false);
     const [creatingPatient, setCreatingPatient] = useState(false);
     const [patientError, setPatientError] = useState('');
@@ -100,6 +120,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
         hmo_id: '' as string | number,
         hmo_type: '',
         test_ids: [] as number[],
+        package_ids: [] as number[],
         hospital_id: '',
         doctor_id: '',
         price: '0.00',
@@ -146,17 +167,106 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
 
     const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
     const [selectedTestId, setSelectedTestId] = useState<string>('');
-    const [selectedTests, setSelectedTests] = useState<Test[]>([]);
+    const [selectedLines, setSelectedLines] = useState<SelectedLine[]>([]);
+    const [selectedPackages, setSelectedPackages] = useState<LabPackage[]>([]);
 
     const [configuringTest, setConfiguringTest] = useState<Test | null>(null);
     const [tempSelectedSubtests, setTempSelectedSubtests] = useState<string[]>([]);
+    const [pendingPackageSubtests, setPendingPackageSubtests] = useState<Test[]>([]);
 
-    // Datalist input states
+    // Search input states (server-side; safe at 70k+ patients)
     const [patientInput, setPatientInput] = useState('');
     const [hospitalInput, setHospitalInput] = useState('');
     const [doctorInput, setDoctorInput] = useState('');
     const [testInput, setTestInput] = useState('');
+    const [showPatientDropdown, setShowPatientDropdown] = useState(false);
     const [showTestDropdown, setShowTestDropdown] = useState(false);
+    const [patientSuggestions, setPatientSuggestions] = useState<Patient[]>([]);
+    const [testSuggestions, setTestSuggestions] = useState<Test[]>([]);
+    const [searchingPatients, setSearchingPatients] = useState(false);
+    const [searchingTests, setSearchingTests] = useState(false);
+    const [packageInput, setPackageInput] = useState('');
+    const [selectedPackageId, setSelectedPackageId] = useState('');
+    const [showPackageDropdown, setShowPackageDropdown] = useState(false);
+
+    const patientLabel = (p: Patient) =>
+        `${p.first_name} ${p.last_name || ''} (${p.patient_id}) ${p.phone ? '- ' + p.phone : ''}`.trim();
+
+    useEffect(() => {
+        const q = patientInput.trim();
+        if (q.length < 2 || (selectedPatient && patientLabel(selectedPatient) === q)) {
+            setPatientSuggestions([]);
+            return;
+        }
+        const timer = setTimeout(async () => {
+            setSearchingPatients(true);
+            try {
+                const { data } = await axios.get(route('patients.search'), { params: { q } });
+                setPatientSuggestions(data?.data || []);
+                setShowPatientDropdown(true);
+            } catch {
+                setPatientSuggestions([]);
+            } finally {
+                setSearchingPatients(false);
+            }
+        }, 300);
+        return () => clearTimeout(timer);
+    }, [patientInput, selectedPatient]);
+
+    useEffect(() => {
+        const q = testInput.trim();
+        if (q.length < 1) {
+            setTestSuggestions([]);
+            return;
+        }
+        const timer = setTimeout(async () => {
+            setSearchingTests(true);
+            try {
+                const { data } = await axios.get(route('tests.search'), { params: { q } });
+                const rows: Test[] = data?.data || [];
+                setTestSuggestions(rows);
+                setTests((prev) => {
+                    const map = new Map(prev.map((t) => [t.id, t]));
+                    rows.forEach((t) => map.set(t.id, t));
+                    return Array.from(map.values());
+                });
+                setShowTestDropdown(true);
+            } catch {
+                setTestSuggestions([]);
+            } finally {
+                setSearchingTests(false);
+            }
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [testInput]);
+
+    const resolveTestPrice = (test: Test) => {
+        switch (data.patient_type) {
+            case 'hmo': {
+                const specificHmoPrice = test.hmo_prices?.find(p => p.hmo_id.toString() === data.hmo_id.toString());
+                if (specificHmoPrice) return parseFloat(specificHmoPrice.price);
+                return parseFloat(test.price_hmo) || parseFloat(test.price_walk_in);
+            }
+            case 'referred': {
+                const specificHospitalPrice = test.hospital_prices?.find(p => p.hospital_id?.toString() === data.hospital_id?.toString());
+                if (specificHospitalPrice) return parseFloat(specificHospitalPrice.price);
+                return parseFloat(test.price_doctor_referred) || parseFloat(test.price_walk_in);
+            }
+            default:
+                return parseFloat(test.price_walk_in);
+        }
+    };
+
+    const resolvePackagePrice = (pkg: LabPackage) => {
+        switch (data.patient_type) {
+            case 'hmo':
+                return Number(pkg.price_hmo || pkg.price_walk_in || 0);
+            case 'referred':
+                return Number(pkg.price_doctor_referred || pkg.price_walk_in || 0);
+            default:
+                return Number(pkg.price_walk_in || 0);
+        }
+    };
 
     useEffect(() => {
         if (data.patient_id) {
@@ -200,53 +310,42 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
         else if (!data.doctor_id) setDoctorInput('');
     }, [data.doctor_id, doctors]);
 
-    // Recalculate total price when tests or visit type changes
+    // Recalculate total: package prices + standalone test list prices
     useEffect(() => {
-        if (selectedTests.length > 0) {
-            let total = 0;
-            selectedTests.forEach(test => {
-                let price = 0;
-                switch (data.patient_type) {
-                    case 'hmo':
-                        const specificHmoPrice = test.hmo_prices?.find(p => p.hmo_id.toString() === data.hmo_id.toString());
-                        if (specificHmoPrice) {
-                            price = parseFloat(specificHmoPrice.price);
-                        } else {
-                            price = parseFloat(test.price_hmo) || parseFloat(test.price_walk_in);
-                        }
-                        break;
-                    case 'referred':
-                        const specificHospitalPrice = test.hospital_prices?.find(p => p.hospital_id?.toString() === data.hospital_id?.toString());
-                        if (specificHospitalPrice) {
-                            price = parseFloat(specificHospitalPrice.price);
-                        } else {
-                            price = parseFloat(test.price_doctor_referred) || parseFloat(test.price_walk_in);
-                        }
-                        break;
-                    default:
-                        price = parseFloat(test.price_walk_in);
-                }
-                total += price;
-            });
-            let discountValue = parseFloat(data.discount || '0');
-            if (data.discount_type === 'percentage') {
-                discountValue = (total * discountValue) / 100;
-            }
-            setData(d => ({ ...d, price: total.toFixed(2), test_ids: selectedTests.map(t => t.id) }));
-        } else {
-            setData(d => ({ ...d, price: '0.00', test_ids: [] }));
-        }
-    }, [data.patient_type, selectedTests, data.hmo_id, data.hospital_id, data.discount_type, data.discount]);
+        const packageTotal = selectedPackages.reduce((sum, pkg) => sum + resolvePackagePrice(pkg), 0);
+        const standaloneTotal = selectedLines
+            .filter((line) => !line.packageId)
+            .reduce((sum, line) => sum + resolveTestPrice(line.test), 0);
+        const total = packageTotal + standaloneTotal;
 
-    // Adjust amount_paid when discount manually changes? No, handled above now.
+        const standaloneIds = selectedLines.filter((line) => !line.packageId).map((line) => line.test.id);
+        setData((d) => ({
+            ...d,
+            price: total.toFixed(2),
+            test_ids: standaloneIds,
+            package_ids: selectedPackages.map((p) => p.id),
+        }));
+    }, [data.patient_type, selectedLines, selectedPackages, data.hmo_id, data.hospital_id]);
+
+    const queueNextPackageSubtest = (queue: Test[]) => {
+        if (queue.length === 0) {
+            setPendingPackageSubtests([]);
+            setConfiguringTest(null);
+            setTempSelectedSubtests([]);
+            return;
+        }
+        const [next, ...rest] = queue;
+        setPendingPackageSubtests(rest);
+        setConfiguringTest(next);
+        setTempSelectedSubtests((next.subtest_definitions || []).map((s: any) => s.id));
+    };
 
     const addTest = () => {
         if (!selectedTestId) return;
         const testToAdd = tests.find(t => t.id === parseInt(selectedTestId));
         
         if (testToAdd) {
-            // Duplicate check
-            const alreadySelected = selectedTests.find(t => t.id === testToAdd.id);
+            const alreadySelected = selectedLines.find(line => line.test.id === testToAdd.id);
             if (alreadySelected) {
                 if ((window as any).toast) {
                     (window as any).toast.error(`${testToAdd.test_name} is already in your selection.`);
@@ -261,29 +360,119 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                 setTempSelectedSubtests(testToAdd.subtest_definitions.map((s: any) => s.id));
                 return;
             }
-            setSelectedTests([...selectedTests, testToAdd]);
+            setSelectedLines([...selectedLines, { test: testToAdd }]);
             setSelectedTestId('');
             setTestInput('');
         }
     };
 
+    const addPackage = () => {
+        if (!selectedPackageId) return;
+        const pkg = packages.find((p) => p.id === parseInt(selectedPackageId));
+        if (!pkg) return;
+
+        if (selectedPackages.some((p) => p.id === pkg.id)) {
+            if ((window as any).toast) {
+                (window as any).toast.error(`${pkg.name} is already selected.`);
+            }
+            setSelectedPackageId('');
+            setPackageInput('');
+            return;
+        }
+
+        const members = (pkg.items || [])
+            .map((item) => item.test)
+            .filter((t): t is Test => !!t && !!t.id);
+
+        if (members.length === 0) {
+            if ((window as any).toast) {
+                (window as any).toast.error(`${pkg.name} has no active tests.`);
+            }
+            return;
+        }
+
+        const overlap = members.filter((m) => selectedLines.some((line) => line.test.id === m.id));
+        if (overlap.length > 0) {
+            if ((window as any).toast) {
+                (window as any).toast.error(
+                    `Cannot add ${pkg.name}: ${overlap.map((t) => t.test_name).join(', ')} already selected.`,
+                );
+            }
+            return;
+        }
+
+        setSelectedPackages([...selectedPackages, pkg]);
+        setSelectedLines([
+            ...selectedLines,
+            ...members.map((test) => ({
+                test,
+                packageId: pkg.id,
+                packageName: pkg.name,
+            })),
+        ]);
+
+        const needingSubtests = members.filter(
+            (t) => t.has_subtests && t.subtest_definitions && t.subtest_definitions.length > 0,
+        );
+        if (needingSubtests.length > 0) {
+            const defaults: Record<number, string[]> = {};
+            needingSubtests.forEach((t) => {
+                defaults[t.id] = (t.subtest_definitions || []).map((s: any) => s.id);
+            });
+            setData((d) => ({
+                ...d,
+                subtest_selections: {
+                    ...d.subtest_selections,
+                    ...defaults,
+                },
+            }));
+            queueNextPackageSubtest(needingSubtests);
+        }
+
+        setSelectedPackageId('');
+        setPackageInput('');
+    };
+
     const confirmSubtests = () => {
         if (!configuringTest) return;
-        setSelectedTests([...selectedTests, configuringTest]);
+        const isPackageMember = selectedLines.some(
+            (line) => line.test.id === configuringTest.id && line.packageId,
+        );
+        if (!isPackageMember && !selectedLines.some((line) => line.test.id === configuringTest.id)) {
+            setSelectedLines([...selectedLines, { test: configuringTest }]);
+        }
         setData('subtest_selections', {
             ...data.subtest_selections,
             [configuringTest.id]: tempSelectedSubtests
         });
-        setConfiguringTest(null);
-        setTempSelectedSubtests([]);
         setSelectedTestId('');
         setTestInput('');
+        if (pendingPackageSubtests.length > 0) {
+            queueNextPackageSubtest(pendingPackageSubtests);
+        } else {
+            setConfiguringTest(null);
+            setTempSelectedSubtests([]);
+        }
     };
 
     const removeTest = (id: number) => {
-        setSelectedTests(selectedTests.filter(t => t.id !== id));
+        const line = selectedLines.find((l) => l.test.id === id);
+        if (line?.packageId) {
+            removePackage(line.packageId);
+            return;
+        }
+        setSelectedLines(selectedLines.filter((l) => l.test.id !== id));
         const newSelections = { ...data.subtest_selections };
         delete newSelections[id];
+        setData('subtest_selections', newSelections);
+    };
+
+    const removePackage = (packageId: number) => {
+        const memberIds = selectedLines.filter((l) => l.packageId === packageId).map((l) => l.test.id);
+        setSelectedPackages(selectedPackages.filter((p) => p.id !== packageId));
+        setSelectedLines(selectedLines.filter((l) => l.packageId !== packageId));
+        const newSelections = { ...data.subtest_selections };
+        memberIds.forEach((id) => delete newSelections[id]);
         setData('subtest_selections', newSelections);
     };
 
@@ -449,25 +638,48 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                         <div className="relative flex-1">
                                             <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                                             <input
-                                                list="patient_list"
                                                 id="patient_id"
                                                 className="pl-10 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
                                                 value={patientInput}
                                                 onChange={(e) => {
-                                                    const val = e.target.value;
-                                                    setPatientInput(val);
-                                                    const match = patients.find(p => `${p.first_name} ${p.last_name || ''} (${p.patient_id}) ${p.phone ? '- ' + p.phone : ''}`.trim() === val.trim());
-                                                    if (match) setData('patient_id', match.id.toString());
-                                                    else setData('patient_id', '');
+                                                    setPatientInput(e.target.value);
+                                                    setData('patient_id', '');
+                                                    setShowPatientDropdown(true);
                                                 }}
-                                                placeholder="Type to search patient..."
+                                                onFocus={() => setShowPatientDropdown(true)}
+                                                onBlur={() => setTimeout(() => setShowPatientDropdown(false), 200)}
+                                                placeholder="Type at least 2 characters to search..."
+                                                autoComplete="off"
                                                 required
                                             />
-                                            <datalist id="patient_list">
-                                                {patients.map(patient => (
-                                                    <option key={patient.id} value={`${patient.first_name} ${patient.last_name || ''} (${patient.patient_id}) ${patient.phone ? '- ' + patient.phone : ''}`.trim()} />
-                                                ))}
-                                            </datalist>
+                                            {showPatientDropdown && (patientInput.trim().length >= 2) && (
+                                                <ul className="absolute z-20 mt-1 w-full bg-white dark:bg-gray-800 shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto sm:text-sm">
+                                                    {searchingPatients && (
+                                                        <li className="px-3 py-2 text-gray-500 text-xs">Searching…</li>
+                                                    )}
+                                                    {!searchingPatients && patientSuggestions.map((patient) => (
+                                                        <li
+                                                            key={patient.id}
+                                                            className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-indigo-600 hover:text-white text-gray-900 dark:text-gray-200"
+                                                            onMouseDown={(e) => e.preventDefault()}
+                                                            onClick={() => {
+                                                                setPatients((prev) =>
+                                                                    prev.some((p) => p.id === patient.id) ? prev : [...prev, patient],
+                                                                );
+                                                                setSelectedPatient(patient);
+                                                                setPatientInput(patientLabel(patient));
+                                                                setData('patient_id', patient.id.toString());
+                                                                setShowPatientDropdown(false);
+                                                            }}
+                                                        >
+                                                            {patientLabel(patient)}
+                                                        </li>
+                                                    ))}
+                                                    {!searchingPatients && patientSuggestions.length === 0 && (
+                                                        <li className="px-3 py-2 text-gray-500 text-xs">No patients found</li>
+                                                    )}
+                                                </ul>
+                                            )}
                                         </div>
                                         <button
                                             type="button"
@@ -610,8 +822,63 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                     </div>
                                 )}
 
+                                {packages.length > 0 && (
+                                    <div>
+                                        <InputLabel htmlFor="package_id" value="Add Package" />
+                                        <div className="flex gap-2">
+                                            <div className="relative flex-1">
+                                                <Package className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+                                                <input
+                                                    type="text"
+                                                    id="package_id"
+                                                    className="pl-10 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
+                                                    value={packageInput}
+                                                    onChange={(e) => {
+                                                        setPackageInput(e.target.value);
+                                                        setSelectedPackageId('');
+                                                        setShowPackageDropdown(true);
+                                                    }}
+                                                    onFocus={() => setShowPackageDropdown(true)}
+                                                    onBlur={() => setTimeout(() => setShowPackageDropdown(false), 200)}
+                                                    placeholder="Type to search packages..."
+                                                    autoComplete="off"
+                                                />
+                                                {showPackageDropdown && (
+                                                    <ul className="absolute z-10 mt-1 w-full bg-white dark:bg-gray-800 shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none sm:text-sm">
+                                                        {packages
+                                                            .filter((p) =>
+                                                                `${p.name} ${p.code}`.toLowerCase().includes(packageInput.toLowerCase()),
+                                                            )
+                                                            .map((pkg) => (
+                                                                <li
+                                                                    key={pkg.id}
+                                                                    className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-indigo-600 hover:text-white text-gray-900 dark:text-gray-200"
+                                                                    onClick={() => {
+                                                                        setPackageInput(`${pkg.name} (${pkg.code})`);
+                                                                        setSelectedPackageId(pkg.id.toString());
+                                                                        setShowPackageDropdown(false);
+                                                                    }}
+                                                                >
+                                                                    {pkg.name}{' '}
+                                                                    <span className="text-xs opacity-80 ml-1">
+                                                                        {pkg.code} · {currency}
+                                                                        {resolvePackagePrice(pkg).toLocaleString()}
+                                                                    </span>
+                                                                </li>
+                                                            ))}
+                                                    </ul>
+                                                )}
+                                            </div>
+                                            <PrimaryButton type="button" onClick={addPackage} disabled={!selectedPackageId}>
+                                                Add
+                                            </PrimaryButton>
+                                        </div>
+                                        {errors.package_ids && <InputError message={errors.package_ids as string} className="mt-2" />}
+                                    </div>
+                                )}
+
                                 <div>
-                                    <InputLabel htmlFor="test_id" value="Add Tests *" />
+                                    <InputLabel htmlFor="test_id" value="Add Individual Tests" />
                                     <div className="flex gap-2">
                                         <div className="relative flex-1">
                                             <FlaskConical className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
@@ -631,12 +898,16 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                                 placeholder="Type to search tests..."
                                                 autoComplete="off"
                                             />
-                                            {showTestDropdown && (
+                                            {showTestDropdown && testInput.trim().length >= 1 && (
                                                 <ul className="absolute z-10 mt-1 w-full bg-white dark:bg-gray-800 shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none sm:text-sm">
-                                                    {tests.filter(t => `${t.test_name} (${t.test_code})`.toLowerCase().includes(testInput.toLowerCase())).map(test => (
+                                                    {searchingTests && (
+                                                        <li className="px-3 py-2 text-gray-500 text-xs">Searching…</li>
+                                                    )}
+                                                    {!searchingTests && testSuggestions.map((test) => (
                                                         <li
                                                             key={test.id}
                                                             className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-indigo-600 hover:text-white text-gray-900 dark:text-gray-200"
+                                                            onMouseDown={(e) => e.preventDefault()}
                                                             onClick={() => {
                                                                 setTestInput(`${test.test_name} (${test.test_code})`);
                                                                 setSelectedTestId(test.id.toString());
@@ -646,7 +917,7 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                                             {test.test_name} <span className="text-gray-500 text-xs ml-1">({test.test_code})</span>
                                                         </li>
                                                     ))}
-                                                    {tests.filter(t => `${t.test_name} (${t.test_code})`.toLowerCase().includes(testInput.toLowerCase())).length === 0 && (
+                                                    {!searchingTests && testSuggestions.length === 0 && (
                                                         <li className="select-none relative py-2 pl-3 pr-9 text-gray-500 dark:text-gray-400">
                                                             No tests found
                                                         </li>
@@ -659,26 +930,61 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                         </PrimaryButton>
                                     </div>
 
-                                    {/* Selected Tests List */}
-                                    {selectedTests.length > 0 && (
-                                        <div className="mt-4 space-y-2 border rounded-md p-2 dark:border-gray-700 max-h-48 overflow-y-auto">
-                                            {selectedTests.map(test => (
-                                                <div key={test.id} className="flex justify-between items-center bg-gray-50 dark:bg-gray-900/50 p-2 rounded text-sm">
+                                    {selectedLines.length > 0 && (
+                                        <div className="mt-4 space-y-2 border rounded-md p-2 dark:border-gray-700 max-h-56 overflow-y-auto">
+                                            {selectedPackages.map((pkg) => (
+                                                <div key={`pkg-${pkg.id}`} className="bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800 rounded p-2">
+                                                    <div className="flex justify-between items-center text-sm mb-1">
+                                                        <div className="font-bold text-indigo-800 dark:text-indigo-200 flex items-center gap-1">
+                                                            <Package className="h-3.5 w-3.5" />
+                                                            {pkg.name}
+                                                            <span className="font-normal text-xs ml-1">
+                                                                ({currency}{resolvePackagePrice(pkg).toLocaleString()})
+                                                            </span>
+                                                        </div>
+                                                        <button type="button" onClick={() => removePackage(pkg.id)} className="text-red-500 hover:text-red-700 p-1">
+                                                            <X className="h-4 w-4" />
+                                                        </button>
+                                                    </div>
+                                                    <div className="space-y-1 pl-2">
+                                                        {selectedLines.filter((l) => l.packageId === pkg.id).map((line) => (
+                                                            <div key={line.test.id} className="text-xs text-gray-700 dark:text-gray-300">
+                                                                <span className="font-medium">{line.test.test_name}</span>
+                                                                <span className="text-gray-500 ml-1">({line.test.test_code})</span>
+                                                                {data.subtest_selections[line.test.id] && (
+                                                                    <div className="text-[10px] text-indigo-600 mt-0.5">
+                                                                        Selected:{' '}
+                                                                        {line.test.subtest_definitions
+                                                                            ?.filter((s: any) =>
+                                                                                data.subtest_selections[line.test.id].includes(s.id || s.investigation),
+                                                                            )
+                                                                            .map((s: any) => s.name || s.investigation)
+                                                                            .join(', ')}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                            {selectedLines.filter((l) => !l.packageId).map((line) => (
+                                                <div key={line.test.id} className="flex justify-between items-center bg-gray-50 dark:bg-gray-900/50 p-2 rounded text-sm">
                                                     <div>
-                                                        <span className="font-bold">{test.test_name}</span>
-                                                        <span className="text-gray-500 ml-2 text-xs">({test.test_code})</span>
-                                                        {data.subtest_selections[test.id] && (
+                                                        <span className="font-bold">{line.test.test_name}</span>
+                                                        <span className="text-gray-500 ml-2 text-xs">({line.test.test_code})</span>
+                                                        {data.subtest_selections[line.test.id] && (
                                                             <div className="text-[10px] text-indigo-600 mt-1">
-                                                                Selected: {
-                                                                    test.subtest_definitions
-                                                                        ?.filter((s: any) => data.subtest_selections[test.id].includes(s.id || s.investigation))
-                                                                        .map((s: any) => s.name || s.investigation)
-                                                                        .join(', ')
-                                                                }
+                                                                Selected:{' '}
+                                                                {line.test.subtest_definitions
+                                                                    ?.filter((s: any) =>
+                                                                        data.subtest_selections[line.test.id].includes(s.id || s.investigation),
+                                                                    )
+                                                                    .map((s: any) => s.name || s.investigation)
+                                                                    .join(', ')}
                                                             </div>
                                                         )}
                                                     </div>
-                                                    <button type="button" onClick={() => removeTest(test.id)} className="text-red-500 hover:text-red-700 p-1">
+                                                    <button type="button" onClick={() => removeTest(line.test.id)} className="text-red-500 hover:text-red-700 p-1">
                                                         <X className="h-4 w-4" />
                                                     </button>
                                                 </div>
@@ -838,9 +1144,9 @@ export default function Create({ auth, patients: initialPatients, hospitals, doc
                                 </div>
 
                                 <div className="mt-8 pt-6 border-t dark:border-gray-700">
-                                    <PrimaryButton className="w-full justify-center py-4 text-lg" disabled={processing || selectedTests.length === 0}>
+                                    <PrimaryButton className="w-full justify-center py-4 text-lg" disabled={processing || selectedLines.length === 0}>
                                         <Plus className="mr-2 h-5 w-5" />
-                                        Place Diagnostic Order{selectedTests.length > 1 ? 's' : ''} ({selectedTests.length})
+                                        Place Diagnostic Order{selectedLines.length > 1 ? 's' : ''} ({selectedLines.length})
                                     </PrimaryButton>
                                 </div>
                             </div>

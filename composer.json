@@ -1,8 +1,8 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "somaxpert/lims",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
+    "description": "somaXpert LIMS — Laboratory Information Management System.",
     "keywords": [
         "laravel",
         "framework"

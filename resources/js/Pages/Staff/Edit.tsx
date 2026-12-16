@@ -11,6 +11,7 @@ import { ArrowLeft, Save, User, Shield, Plus, Phone, Briefcase, DollarSign } fro
 import { FormEventHandler, useState } from 'react';
 import axios from 'axios';
 import { PERMISSIONS } from '@/constants/permissions';
+import { isLabAdminRole, permissionsForRole } from '@/Utils/staffPermissions';
 
 interface Department {
     id: number;
@@ -28,15 +29,16 @@ export default function Edit({ auth, user, departments: initialDepartments, role
     const [newDeptName, setNewDeptName] = useState('');
     const [addingDept, setAddingDept] = useState(false);
 
+    const initialRole = user.role || 'lab_tech';
+    const initialPermissions = isLabAdminRole(initialRole)
+        ? permissionsForRole(initialRole)
+        : ((user as any).permissions || []);
 
-
-    // PERMISSIONS imported from constants
-
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, transform } = useForm({
         first_name: user.first_name || '',
         last_name: user.last_name || '',
         email: user.email || '',
-        role: user.role || 'lab_tech',
+        role: initialRole,
         department: user.department || '',
         is_active: !!user.is_active,
         phone: user.phone || '',
@@ -45,20 +47,24 @@ export default function Edit({ auth, user, departments: initialDepartments, role
         employment_type: user.employment_type || 'Full-time',
         bank_name: user.bank_name || '',
         account_number: user.account_number || '',
-        permissions: (user as any).permissions || [] as string[],
+        permissions: initialPermissions as string[],
         signature: null as File | null,
         _method: 'PATCH',
     });
 
-    const togglePermission = (id: string) => {
-        const current = [...data.permissions];
-        const index = current.indexOf(id);
-        if (index > -1) {
-            current.splice(index, 1);
-        } else {
-            current.push(id);
-        }
-        setData('permissions', current);
+    const labAdminLocked = isLabAdminRole(data.role);
+
+    const togglePermission = (id: string, checked: boolean) => {
+        if (labAdminLocked) return;
+        setData((prev) => {
+            const current = new Set(prev.permissions || []);
+            if (checked) {
+                current.add(id);
+            } else {
+                current.delete(id);
+            }
+            return { ...prev, permissions: Array.from(current) };
+        });
     };
 
     const handleAddDepartment = async () => {
@@ -80,8 +86,15 @@ export default function Edit({ auth, user, departments: initialDepartments, role
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
+        const permissions = data.permissions || [];
+        transform((form) => ({
+            ...form,
+            permissions,
+            permissions_json: JSON.stringify(permissions),
+        }));
         post(route('staff.update', user.id), {
             forceFormData: true,
+            onFinish: () => transform((form) => form),
         });
     };
 
@@ -173,7 +186,11 @@ export default function Edit({ auth, user, departments: initialDepartments, role
                                                 setData((prev) => ({
                                                     ...prev,
                                                     role: e.target.value,
-                                                    permissions: selectedRole ? (selectedRole.permissions || []) : prev.permissions,
+                                                    permissions: permissionsForRole(
+                                                        e.target.value,
+                                                        selectedRole?.permissions || prev.permissions,
+                                                        { ensureDashboard: false },
+                                                    ),
                                                 }));
                                             }}
                                         >
@@ -345,7 +362,7 @@ export default function Edit({ auth, user, departments: initialDepartments, role
                                             type="file"
                                             className="mt-1 block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
                                             onChange={(e) => setData('signature', e.target.files ? e.target.files[0] : null)}
-                                            accept="image/*"
+                                            accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
                                         />
                                         <p className="mt-1 text-xs text-gray-500">PNG or JPG, max 2MB. Recommended: Transparent PNG.</p>
                                         <InputError message={errors.signature} className="mt-2" />
@@ -357,15 +374,21 @@ export default function Edit({ auth, user, departments: initialDepartments, role
                                 <h4 className="text-sm font-bold text-gray-500 uppercase flex items-center mb-4">
                                     <Shield className="h-4 w-4 mr-2" /> Granular Permissions
                                 </h4>
+                                {labAdminLocked && (
+                                    <p className="mb-4 text-sm text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-900/40 rounded-md px-3 py-2">
+                                        Lab admin roles automatically receive every permission.
+                                    </p>
+                                )}
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                    {['General', 'Patients', 'Tests', 'Financial', 'Administrative'].map(category => (
+                                    {['General', 'Patients', 'Tests', 'Diagnostic Centre', 'Financial', 'Administrative'].map(category => (
                                         <div key={category} className="space-y-2">
                                             <h5 className="text-xs font-bold text-gray-400 uppercase border-b pb-1 mb-2">{category}</h5>
                                             {PERMISSIONS.filter(p => p.category === category).map(permission => (
-                                                <label key={permission.id} className="flex items-center gap-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50 p-1 rounded transition-colors">
+                                                <label key={permission.id} className={`flex items-center gap-2 p-1 rounded transition-colors ${labAdminLocked ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50'}`}>
                                                     <Checkbox
-                                                        checked={data.permissions.includes(permission.id)}
-                                                        onChange={() => togglePermission(permission.id)}
+                                                        checked={(data.permissions || []).includes(permission.id)}
+                                                        onChange={(e) => togglePermission(permission.id, e.target.checked)}
+                                                        disabled={labAdminLocked}
                                                     />
                                                     <span className="text-sm text-gray-700 dark:text-gray-300">{permission.label}</span>
                                                 </label>

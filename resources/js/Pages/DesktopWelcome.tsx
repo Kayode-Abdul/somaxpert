@@ -1,4 +1,4 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState, useEffect, useCallback } from 'react';
 import {
     Cloud,
@@ -55,6 +55,7 @@ const slides = [
 ];
 
 export default function DesktopWelcome() {
+    const { app_version } = usePage<any>().props;
     // ─── State ────────────────────────────────────────────
     const hasSeenOnboarding =
         typeof window !== 'undefined' && localStorage.getItem('somaxpert_onboarded') === '1';
@@ -423,7 +424,7 @@ export default function DesktopWelcome() {
 
                         {/* Version info */}
                         <div className="mt-8 text-[10px] text-gray-400 dark:text-gray-500 font-medium">
-                            Version 1.9.0 (Native Build)
+                            Version {app_version || '1.9.4'} (Native Build)
                         </div>
                     </div>
                 </div>

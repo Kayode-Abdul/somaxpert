@@ -22,11 +22,15 @@ interface Test {
     price_doctor_referred: string | number;
     turnaround_time: number;
     department: string | null;
+    service_type?: 'lab' | 'imaging' | 'ecg' | string | null;
     reference_range: string | null;
     reference_range_male: string | null;
     reference_range_female: string | null;
     reference_range_adult: string | null;
     reference_range_child: string | null;
+    critical_low?: string | number | null;
+    critical_high?: string | number | null;
+    critical_note?: string | null;
     units: string | null;
     is_active: boolean;
     is_group?: boolean;
@@ -126,11 +130,15 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
         price_doctor_referred: '0' as string | number,
         turnaround_time: 24,
         department: 'Laboratory',
+        service_type: 'lab' as 'lab' | 'imaging' | 'ecg',
         reference_range: '',
         reference_range_male: '',
         reference_range_female: '',
         reference_range_adult: '',
         reference_range_child: '',
+        critical_low: '' as string | number,
+        critical_high: '' as string | number,
+        critical_note: '',
         units: '',
         is_active: true,
         is_group: false,
@@ -155,6 +163,8 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
             reference_range_female?: string;
             reference_range_adult?: string;
             reference_range_child?: string;
+            critical_low?: string;
+            critical_high?: string;
             units: string;
             additional_ranges?: Array<{ label: string, range: string, units: string }>;
         }>,
@@ -240,11 +250,15 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
             price_doctor_referred: test.price_doctor_referred,
             turnaround_time: test.turnaround_time,
             department: test.department || 'Laboratory',
+            service_type: (test.service_type as 'lab' | 'imaging' | 'ecg') || 'lab',
             reference_range: test.reference_range || '',
             reference_range_male: (test as any).reference_range_male || '',
             reference_range_female: (test as any).reference_range_female || '',
             reference_range_adult: (test as any).reference_range_adult || '',
             reference_range_child: (test as any).reference_range_child || '',
+            critical_low: (test as any).critical_low ?? '',
+            critical_high: (test as any).critical_high ?? '',
+            critical_note: (test as any).critical_note || '',
             units: test.units || '',
             is_active: test.is_active,
             hmo_prices: (test.hmo_prices || []).reduce((acc, p) => {
@@ -462,7 +476,20 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
                                             <InputError message={errors.category_id} className="mt-2" />
                                         </div>
                                         <div>
-                                            <InputLabel htmlFor="department" value="Department" />
+                                            <InputLabel htmlFor="service_type" value="Service type" />
+                                            <select
+                                                id="service_type"
+                                                className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
+                                                value={data.service_type || 'lab'}
+                                                onChange={(e) => setData('service_type', e.target.value as 'lab' | 'imaging' | 'ecg')}
+                                            >
+                                                <option value="lab">Laboratory</option>
+                                                <option value="imaging">Imaging (X-Ray / Scan / US…)</option>
+                                                <option value="ecg">ECG / Cardiology</option>
+                                            </select>
+                                            <p className="mt-1 text-[11px] text-gray-500">Controls workflow: lab uses specimens/results; imaging/ECG use studies.</p>
+
+                                            <InputLabel htmlFor="department" value="Department" className="mt-3" />
                                             <select
                                                 id="department"
                                                 className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
@@ -571,6 +598,24 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
                                                                     value={sub.reference_range_child}
                                                                     onChange={(e) => updateSubtestDefinition(index, 'reference_range_child', e.target.value)}
                                                                     placeholder="Child Range"
+                                                                />
+                                                            </div>
+                                                            <div className="grid grid-cols-2 gap-2">
+                                                                <TextInput
+                                                                    className="w-full text-xs"
+                                                                    type="number"
+                                                                    step="any"
+                                                                    value={(sub as any).critical_low ?? ''}
+                                                                    onChange={(e) => updateSubtestDefinition(index, 'critical_low', e.target.value)}
+                                                                    placeholder="Critical Low"
+                                                                />
+                                                                <TextInput
+                                                                    className="w-full text-xs"
+                                                                    type="number"
+                                                                    step="any"
+                                                                    value={(sub as any).critical_high ?? ''}
+                                                                    onChange={(e) => updateSubtestDefinition(index, 'critical_high', e.target.value)}
+                                                                    placeholder="Critical High"
                                                                 />
                                                             </div>
 
@@ -700,6 +745,54 @@ export default function Index({ auth, tests, categories, hmos, hospitals, groupT
                                             </div>
                                         </div>
                                     )}
+
+                                    <div className="rounded-lg border border-red-200 bg-red-50/70 dark:border-red-900/40 dark:bg-red-950/20 p-3 space-y-3">
+                                        <h4 className="text-xs font-bold uppercase tracking-wider text-red-700 dark:text-red-300">
+                                            Critical / Panic Values
+                                        </h4>
+                                        <p className="text-[11px] text-red-700/80 dark:text-red-300/80">
+                                            Numeric thresholds for panic-value alerts. For panel tests, set per-subtest criticals above; these apply to the main result value.
+                                        </p>
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <InputLabel htmlFor="critical_low" value="Critical Low" />
+                                                <TextInput
+                                                    id="critical_low"
+                                                    type="number"
+                                                    step="any"
+                                                    className="mt-1 block w-full"
+                                                    value={data.critical_low}
+                                                    onChange={(e) => setData('critical_low', e.target.value)}
+                                                    placeholder="e.g., 2.5"
+                                                />
+                                                <InputError message={errors.critical_low} className="mt-2" />
+                                            </div>
+                                            <div>
+                                                <InputLabel htmlFor="critical_high" value="Critical High" />
+                                                <TextInput
+                                                    id="critical_high"
+                                                    type="number"
+                                                    step="any"
+                                                    className="mt-1 block w-full"
+                                                    value={data.critical_high}
+                                                    onChange={(e) => setData('critical_high', e.target.value)}
+                                                    placeholder="e.g., 6.5"
+                                                />
+                                                <InputError message={errors.critical_high} className="mt-2" />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <InputLabel htmlFor="critical_note" value="Critical Note (optional)" />
+                                            <TextInput
+                                                id="critical_note"
+                                                className="mt-1 block w-full"
+                                                value={data.critical_note}
+                                                onChange={(e) => setData('critical_note', e.target.value)}
+                                                placeholder="e.g., Call clinician immediately"
+                                            />
+                                            <InputError message={errors.critical_note} className="mt-2" />
+                                        </div>
+                                    </div>
 
                                     <div className="space-y-4 p-4 bg-gray-50 dark:bg-gray-900/50 rounded-lg border dark:border-gray-700">
                                         <h4 className="text-sm font-semibold text-gray-700 dark:text-gray-300 flex items-center">

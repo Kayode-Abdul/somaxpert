@@ -14,6 +14,46 @@ use Inertia\Response;
 class TestController extends Controller
 {
     /**
+     * Lightweight JSON search for order create/edit (avoids shipping full catalog).
+     */
+    public function search(Request $request)
+    {
+        // Used by both Create and Edit order flows.
+        $user = $request->user();
+        if (!$user || (!$user->hasPermission('orders.create') && !$user->hasPermission('orders.edit'))) {
+            abort(403);
+        }
+
+        $search = trim((string) $request->get('q', $request->get('search', '')));
+        if (mb_strlen($search) < 1) {
+            return response()->json(['data' => []]);
+        }
+
+        $tests = Test::query()
+            ->where('is_active', true)
+            ->where('is_group', false)
+            ->where(function ($q) use ($search) {
+                $q->where('test_name', 'like', "%{$search}%")
+                    ->orWhere('test_code', 'like', "%{$search}%");
+            })
+            ->with(['hmoPrices', 'hospitalPrices'])
+            ->orderBy('test_name')
+            ->limit(30)
+            ->get([
+                'id',
+                'test_name',
+                'test_code',
+                'price_walk_in',
+                'price_hmo',
+                'price_doctor_referred',
+                'has_subtests',
+                'subtest_definitions',
+            ]);
+
+        return response()->json(['data' => $tests]);
+    }
+
+    /**
      * Display a listing of the resource.
      */
     public function index(Request $request): Response

@@ -1,6 +1,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, useForm, router } from '@inertiajs/react';
 import { PageProps } from '@/types';
+import { hasPermission } from '@/Utils/permissions';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
@@ -251,7 +252,7 @@ export default function Index({ auth, hospitals, filters }: PageProps<{ hospital
                                                             <button onClick={(e) => handleDelete(e, hospital)} className="text-red-600 hover:text-red-900 dark:hover:text-red-400">
                                                                 <Trash2 className="h-5 w-5" />
                                                             </button>
-                                                            {auth?.user?.is_super_admin || auth?.user?.permissions?.includes('admin') || auth?.user?.role === 'admin' ? (
+                                                            {hasPermission(auth?.user, 'referrals.manage') ? (
                                                                 <button 
                                                                     onClick={(e) => handleToggleBlock(e, hospital)} 
                                                                     className={hospital.receipt_blocked ? "text-red-500 hover:text-red-700" : "text-gray-400 hover:text-gray-600"}

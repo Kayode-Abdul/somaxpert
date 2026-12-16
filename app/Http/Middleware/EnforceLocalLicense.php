@@ -15,6 +15,12 @@ class EnforceLocalLicense
      */
     public function handle(Request $request, Closure $next): Response
     {
+        // Local single-tenant license & clock-rollback enforcement is strictly for the offline desktop app.
+        // The multi-tenant shared-host cloud server enforces per-lab subscriptions in LabSubscriptionMiddleware.
+        if (!\App\Support\DesktopRuntime::isDesktop()) {
+            return $next($request);
+        }
+
         // Don't run this check if the system is already locked by the other middleware
         if (\App\Services\LedgerVerificationService::isSystemLocked()) {
             return $next($request);

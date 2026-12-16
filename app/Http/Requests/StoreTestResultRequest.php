@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\HtmlSanitizer;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreTestResultRequest extends FormRequest
@@ -12,6 +13,15 @@ class StoreTestResultRequest extends FormRequest
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('notes')) {
+            $this->merge([
+                'notes' => HtmlSanitizer::clean($this->input('notes')),
+            ]);
+        }
     }
 
     /**
@@ -32,6 +42,7 @@ class StoreTestResultRequest extends FormRequest
             'subtest_results' => 'nullable|array',
             'sensitivities' => 'nullable|array',
             'culture_isolates' => 'nullable|array',
+            'amend_reason' => 'nullable|string|max:2000',
         ];
     }
 }

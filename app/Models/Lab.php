@@ -24,6 +24,7 @@ class Lab extends Model
         'logo_path',
         'header_image_path',
         'footer_image_path',
+        'signature_pad_path',
         'pdf_margin_top',
         'pdf_margin_bottom',
         'web_margin_top',
@@ -35,21 +36,87 @@ class Lab extends Model
         'sync_url',
         'currency',
         'hidden_signature_departments',
+        'signatory_rules',
+        'qc_block_verify_on_fail',
+        'show_amended_indicator',
         'license_signature',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
+        'qc_block_verify_on_fail' => 'boolean',
+        'show_amended_indicator' => 'boolean',
         'expires_at' => 'datetime',
         'pdf_margin_top' => 'decimal:2',
         'pdf_margin_bottom' => 'decimal:2',
         'web_margin_top' => 'decimal:2',
         'web_margin_bottom' => 'decimal:2',
         'hidden_signature_departments' => 'array',
+        'signatory_rules' => 'array',
     ];
 
-    protected $appends = ['logo_url', 'header_url', 'footer_url'];
-    
+    /**
+     * Whether patient-facing / printed reports should show the Amended banner.
+     * Amendment history is always retained regardless of this display flag.
+     */
+    public function showsAmendedIndicator(): bool
+    {
+        // Null-safe for pre-migration rows / partial sync payloads.
+        return $this->show_amended_indicator !== false;
+    }
+
+    /**
+     * Resolve single vs dual report signatory mode for a department name.
+     * signatory_rules shape:
+     * { "default_mode": "single"|"dual", "departments": [{ "name": "Microbiology", "mode": "dual" }] }
+     */
+    public function signatoryModeForDepartment(?string $departmentName): string
+    {
+        $rules = is_array($this->signatory_rules) ? $this->signatory_rules : [];
+        $default = strtolower((string) ($rules['default_mode'] ?? 'single'));
+        if (!in_array($default, ['single', 'dual'], true)) {
+            $default = 'single';
+        }
+
+        if (!$departmentName || empty($rules['departments']) || !is_array($rules['departments'])) {
+            return $default;
+        }
+
+        foreach ($rules['departments'] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            if (strcasecmp((string) ($row['name'] ?? ''), $departmentName) === 0) {
+                $mode = strtolower((string) ($row['mode'] ?? $default));
+                return in_array($mode, ['single', 'dual'], true) ? $mode : $default;
+            }
+        }
+
+        return $default;
+    }
+
+    protected $appends = ['logo_url', 'header_url', 'footer_url', 'signature_pad_url'];
+
+    protected static function booted()
+    {
+        static::saved(function () {
+            \App\Casts\LabEncrypted::flushCache();
+        });
+
+        static::deleted(function () {
+            \App\Casts\LabEncrypted::flushCache();
+        });
+
+        // Every new laboratory gets a default Admin role with all permissions.
+        static::created(function (Lab $lab) {
+            try {
+                \App\Support\LabPermissions::ensureAdminRoleTemplate($lab);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to seed Admin role for lab '.$lab->id.': '.$e->getMessage());
+            }
+        });
+    }
+
     public function getHeaderBase64Attribute()
     {
         return $this->imageToBase64($this->header_image_path);
@@ -60,60 +127,67 @@ class Lab extends Model
         return $this->imageToBase64($this->footer_image_path);
     }
 
+    public function getSignaturePadUrlAttribute()
+    {
+        return $this->storagePublicUrl($this->signature_pad_path);
+    }
+
+    /**
+     * Prefer root-relative URLs so local/desktop previews work even when APP_URL
+     * points at production. Cache-bust after re-upload so Settings/report previews refresh.
+     */
+    protected function storagePublicUrl(?string $path): ?string
+    {
+        if (!$path) {
+            return null;
+        }
+
+        $url = '/storage/' . ltrim(str_replace('\\', '/', $path), '/');
+        $version = $this->updated_at?->timestamp ?? null;
+
+        return $version ? ($url . '?v=' . $version) : $url;
+    }
+
     public function getLogoUrlAttribute()
     {
-        return $this->logo_path ? asset('storage/' . $this->logo_path) : null;
+        return $this->storagePublicUrl($this->logo_path);
     }
 
     public function getHeaderUrlAttribute()
     {
-        return $this->header_image_path ? asset('storage/' . $this->header_image_path) : null;
+        return $this->storagePublicUrl($this->header_image_path);
     }
 
     public function getFooterUrlAttribute()
     {
-        return $this->footer_image_path ? asset('storage/' . $this->footer_image_path) : null;
+        return $this->storagePublicUrl($this->footer_image_path);
     }
 
     /**
-     * Generate a cryptographic signature for the laboratory's expiration date.
+     * Generate a cryptographic signature for the laboratory's license state.
+     * Uses Ed25519 on the cloud when configured; otherwise local DPAPI-protected HMAC.
      */
-    public function generateLicenseSignature()
+    public function generateLicenseSignature(): string
     {
-        $expiresStr = $this->expires_at ? $this->expires_at->format('Y-m-d H:i:s') : 'null';
-        $payload = $this->id . '|' . $expiresStr;
-        return hash_hmac('sha256', $payload, config('app.key'));
+        return \App\Support\LicenseSigner::signCloudEd25519($this)
+            ?? \App\Support\LicenseSigner::signLocalHmac($this);
     }
 
     /**
-     * Verify if the local SQLite database has been tampered with.
+     * Strictly verify if the local SQLite lab license has been tampered with.
+     * Never auto-re-signs missing or invalid signatures.
      */
-    public function isSignatureValid()
+    public function isSignatureValid(): bool
     {
-        // If there's no signature yet, auto-sign valid active unexpired subscription
-        if (empty($this->license_signature)) {
-            if ($this->is_active && (!$this->expires_at || !$this->expires_at->isPast())) {
-                $sig = $this->generateLicenseSignature();
-                $this->license_signature = $sig;
-                try {
-                    \Illuminate\Support\Facades\DB::table('labs')
-                        ->where('id', $this->id)
-                        ->update(['license_signature' => $sig]);
-                } catch (\Throwable $e) {}
-                return true;
-            }
-            return false;
-        }
-        
-        return hash_equals($this->license_signature, $this->generateLicenseSignature());
+        return \App\Support\LicenseSigner::verify($this);
     }
 
-    public function isExpired()
+    public function isExpired(): bool
     {
-        // If running in the Desktop App (NativePHP), aggressively verify the signature to prevent SQLite tampering
-        if (env('NATIVEPHP_RUNNING', false)) {
+        // On desktop, strictly enforce cryptographic license signature to block SQLite tampering.
+        if (\App\Support\DesktopRuntime::isDesktop()) {
             if (!$this->isSignatureValid()) {
-                return true; // Treat as expired if tampered
+                return true; // Treat as expired if tampered or unsigned
             }
         }
 

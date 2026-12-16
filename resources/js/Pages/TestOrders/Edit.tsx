@@ -1,6 +1,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, useForm, Link } from '@inertiajs/react';
 import { PageProps } from '@/types';
+import { hasPermission } from '@/Utils/permissions';
 import {
     Plus,
     ArrowLeft,
@@ -16,6 +17,7 @@ import {
     Save
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
+import axios from 'axios';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
@@ -77,9 +79,13 @@ export default function Edit({
     hospital,
     doctor,
     sample_type,
-    patients
+    patients,
+    isPastDayOrder,
+    canAlterTests = true
 }: PageProps<{
     orderNumber: string;
+    isPastDayOrder?: boolean;
+    canAlterTests?: boolean;
     patient: Patient;
     patients: Patient[];
     orders: Order[];
@@ -123,14 +129,55 @@ export default function Edit({
     const [tempSelectedSubtests, setTempSelectedSubtests] = useState<string[]>([]);
     const [testInput, setTestInput] = useState('');
     const [selectedTestId, setSelectedTestId] = useState<string>('');
+    // Catalog starts with tests already on the order; search results merge in for adding more.
+    const [testCatalog, setTestCatalog] = useState<Test[]>(() => {
+        const map = new Map<number, Test>();
+        orders.forEach((o) => {
+            if (o.test) map.set(o.test.id, o.test);
+        });
+        (tests || []).forEach((t) => map.set(t.id, t));
+        return Array.from(map.values());
+    });
+    const [testSuggestions, setTestSuggestions] = useState<Test[]>([]);
+    const [searchingTests, setSearchingTests] = useState(false);
+    const [showTestDropdown, setShowTestDropdown] = useState(false);
     const [hospitalInput, setHospitalInput] = useState(hospital?.name || '');
     const [doctorInput, setDoctorInput] = useState(doctor?.name || '');
 
     const [totalPrice, setTotalPrice] = useState(0);
 
-    const canEditPatient = auth?.user?.is_super_admin || 
-        ['admin', 'lab_admin'].includes(auth?.user?.role?.toLowerCase() || '') || 
-        (auth?.user?.permissions && auth.user.permissions.includes('orders.edit_patient'));
+    useEffect(() => {
+        if (!canAlterTests) {
+            setTestSuggestions([]);
+            return;
+        }
+        const q = testInput.trim();
+        if (q.length < 1) {
+            setTestSuggestions([]);
+            return;
+        }
+        const timer = setTimeout(async () => {
+            setSearchingTests(true);
+            try {
+                const { data: payload } = await axios.get(route('tests.search'), { params: { q } });
+                const rows: Test[] = payload?.data || [];
+                setTestSuggestions(rows);
+                setTestCatalog((prev) => {
+                    const map = new Map(prev.map((t) => [t.id, t]));
+                    rows.forEach((t) => map.set(t.id, t));
+                    return Array.from(map.values());
+                });
+                setShowTestDropdown(true);
+            } catch {
+                setTestSuggestions([]);
+            } finally {
+                setSearchingTests(false);
+            }
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [testInput, canAlterTests]);
+
+    const canEditPatient = hasPermission(auth?.user, 'orders.edit_patient');
 
     const currentPatient = (canEditPatient && data.patient_id) 
         ? (patients?.find(p => p.id.toString() === data.patient_id) || patient)
@@ -176,8 +223,8 @@ export default function Edit({
     }, [selectedTests, data.hospital_id, currentPatient, data.patient_type, data.hmo_id]);
 
     const addTest = () => {
-        if (!selectedTestId) return;
-        const testToAdd = tests.find(t => t.id === parseInt(selectedTestId));
+        if (!selectedTestId || !canAlterTests) return;
+        const testToAdd = testCatalog.find(t => t.id === parseInt(selectedTestId));
         if (testToAdd && !selectedTests.find(t => t.id === testToAdd.id)) {
             if (testToAdd.has_subtests && testToAdd.subtest_definitions && testToAdd.subtest_definitions.length > 0) {
                 setConfiguringTest(testToAdd);
@@ -187,6 +234,7 @@ export default function Edit({
             setSelectedTests([...selectedTests, testToAdd]);
             setSelectedTestId('');
             setTestInput('');
+            setShowTestDropdown(false);
         }
     };
 
@@ -391,28 +439,61 @@ export default function Edit({
 
                                 <div>
                                     <InputLabel htmlFor="test_id" value="Add/Remove Tests *" />
-                                    <div className="flex gap-2">
+                                    {!canAlterTests && (
+                                        <div id="past-order-lock-notice" className="mb-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-300">
+                                            This order was placed on a previous day. Adding or removing tests requires permission from your lab admin. You can still record payments for any outstanding balance.
+                                        </div>
+                                    )}
+                                    {canAlterTests && isPastDayOrder && (
+                                        <div className="mb-2 p-2 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 text-xs text-indigo-700 dark:text-indigo-300">
+                                            Previous-day order — you are authorised to alter tests.
+                                        </div>
+                                    )}
+                                    <div className={`flex gap-2 ${!canAlterTests ? 'hidden' : ''}`}>
                                         <div className="relative flex-1">
                                             <FlaskConical className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
                                             <input
-                                                list="test_list"
+                                                type="text"
                                                 id="test_id"
                                                 className="pl-10 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
                                                 value={testInput}
                                                 onChange={(e) => {
-                                                    const val = e.target.value;
-                                                    setTestInput(val);
-                                                    const match = tests.find(t => `${t.test_name} (${t.test_code})` === val);
-                                                    if (match) setSelectedTestId(match.id.toString());
-                                                    else setSelectedTestId('');
+                                                    setTestInput(e.target.value);
+                                                    setSelectedTestId('');
+                                                    setShowTestDropdown(true);
                                                 }}
+                                                onFocus={() => setShowTestDropdown(true)}
+                                                onBlur={() => setTimeout(() => setShowTestDropdown(false), 200)}
                                                 placeholder="Type to search tests..."
+                                                autoComplete="off"
                                             />
-                                            <datalist id="test_list">
-                                                {tests.map(test => (
-                                                    <option key={test.id} value={`${test.test_name} (${test.test_code})`} />
-                                                ))}
-                                            </datalist>
+                                            {showTestDropdown && testInput.trim().length >= 1 && (
+                                                <ul className="absolute z-10 mt-1 w-full bg-white dark:bg-gray-800 shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto focus:outline-none sm:text-sm">
+                                                    {searchingTests && (
+                                                        <li className="px-3 py-2 text-gray-500 text-xs">Searching…</li>
+                                                    )}
+                                                    {!searchingTests && testSuggestions.map((test) => (
+                                                        <li
+                                                            key={test.id}
+                                                            className="cursor-pointer select-none relative py-2 pl-3 pr-9 hover:bg-indigo-600 hover:text-white text-gray-900 dark:text-gray-200"
+                                                            onMouseDown={(e) => e.preventDefault()}
+                                                            onClick={() => {
+                                                                setTestInput(`${test.test_name} (${test.test_code})`);
+                                                                setSelectedTestId(test.id.toString());
+                                                                setShowTestDropdown(false);
+                                                            }}
+                                                        >
+                                                            {test.test_name}{' '}
+                                                            <span className="text-gray-500 text-xs ml-1">({test.test_code})</span>
+                                                        </li>
+                                                    ))}
+                                                    {!searchingTests && testSuggestions.length === 0 && (
+                                                        <li className="select-none relative py-2 pl-3 pr-9 text-gray-500 dark:text-gray-400">
+                                                            No tests found
+                                                        </li>
+                                                    )}
+                                                </ul>
+                                            )}
                                         </div>
                                         <PrimaryButton type="button" onClick={addTest} disabled={!selectedTestId}>
                                             Add
@@ -427,9 +508,11 @@ export default function Edit({
                                                     <span className="font-bold">{test.test_name}</span>
                                                     <span className="text-xs text-gray-500 ml-2">({test.test_code})</span>
                                                 </div>
+                                                {canAlterTests && (
                                                 <button type="button" onClick={() => removeTest(test.id)} className="text-red-500 hover:text-red-700">
                                                     <X className="h-4 w-4" />
                                                 </button>
+                                                )}
                                             </div>
                                         ))}
                                     </div>

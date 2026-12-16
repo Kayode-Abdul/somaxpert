@@ -27,16 +27,19 @@ export default function Edit({ role }: { role: Role }) {
         patch(route('roles.update', role.id));
     };
 
-    const togglePermission = (permissionId: string) => {
-        const current = [...data.permissions];
-        if (current.includes(permissionId)) {
-            setData('permissions', current.filter(id => id !== permissionId));
-        } else {
-            setData('permissions', [...current, permissionId]);
-        }
+    const togglePermission = (permissionId: string, checked: boolean) => {
+        setData((prev) => {
+            const current = new Set(prev.permissions || []);
+            if (checked) {
+                current.add(permissionId);
+            } else {
+                current.delete(permissionId);
+            }
+            return { ...prev, permissions: Array.from(current) };
+        });
     };
 
-    const categories = ['General', 'Patients', 'Tests', 'Financial', 'Administrative'];
+    const categories = ['General', 'Patients', 'Tests', 'Diagnostic Centre', 'Financial', 'Administrative'];
 
     return (
         <AuthenticatedLayout
@@ -87,8 +90,8 @@ export default function Edit({ role }: { role: Role }) {
                                                 {PERMISSIONS.filter(p => p.category === category).map(permission => (
                                                     <label key={permission.id} className="flex items-center gap-3 cursor-pointer group">
                                                         <Checkbox
-                                                            checked={data.permissions.includes(permission.id)}
-                                                            onChange={() => togglePermission(permission.id)}
+                                                            checked={(data.permissions || []).includes(permission.id)}
+                                                            onChange={(e) => togglePermission(permission.id, e.target.checked)}
                                                         />
                                                         <span className="text-sm text-gray-700 dark:text-gray-300 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
                                                             {permission.label}

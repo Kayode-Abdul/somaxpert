@@ -82,4 +82,9 @@ class DesktopAuthController extends Controller
         $request->user()->currentAccessToken()->delete();
         return response()->json(['message' => 'Logged out successfully.']);
     }
+
+    public function user(Request $request)
+    {
+        return $request->user()->load('lab');
+    }
 }

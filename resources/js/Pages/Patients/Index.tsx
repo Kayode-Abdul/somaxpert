@@ -1,6 +1,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, useForm, router } from '@inertiajs/react';
 import { PageProps } from '@/types';
+import { hasAnyPermission } from '@/Utils/permissions';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
@@ -284,7 +285,7 @@ export default function Index({ auth, patients, filters, classifications, hospit
                                     </p>
                                 </form>
 
-                                {(auth.user.role === 'admin' || auth.user.role === 'supervisor' || auth.user.role === 'lab_admin' || auth.user.is_super_admin) && (
+                                {hasAnyPermission(auth.user, ['referrals.manage', 'hmos.manage']) && (
                                     <div className="mt-8 pt-6 border-t border-gray-100 dark:border-gray-700">
                                         <h4 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Management</h4>
                                         <div className="space-y-2">

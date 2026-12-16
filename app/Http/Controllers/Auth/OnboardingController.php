@@ -43,7 +43,8 @@ class OnboardingController extends Controller
             // Admin details
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
+            // Same email may exist under other labs; new lab gets its own admin user row.
+            'email' => 'required|string|lowercase|email|max:255',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ]);
 
@@ -57,14 +58,16 @@ class OnboardingController extends Controller
             'is_active' => false,
         ]);
 
-        // 2. Create the Admin User
+        // 2. Lab creator is always bound to the default Admin role (all permissions).
         $user = User::create([
             'first_name' => $request->first_name,
             'last_name' => $request->last_name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'role' => 'admin',
+            'role' => \App\Support\LabPermissions::DEFAULT_ADMIN_ROLE,
             'lab_id' => $lab->id, // Set default lab
+            'permissions' => \App\Support\LabPermissions::allIds(),
+            'is_active' => true,
         ]);
 
         // 3. Attach User to Lab (Many-to-Many)

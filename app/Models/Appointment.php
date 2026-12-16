@@ -21,6 +21,7 @@ class Appointment extends Model
     protected $fillable = [
         'patient_id',
         'test_id',
+        'resource_id',
         'appointment_type',
         'doctor_name',
         'department',
@@ -28,10 +29,13 @@ class Appointment extends Model
         'duration',
         'status',
         'notes',
+        'order_number',
+        'checked_in_at',
     ];
 
     protected $casts = [
         'scheduled_at' => 'datetime',
+        'checked_in_at' => 'datetime',
         'duration' => 'integer',
     ];
 
@@ -43,5 +47,25 @@ class Appointment extends Model
     public function test()
     {
         return $this->belongsTo(Test::class);
+    }
+
+    public function resource()
+    {
+        return $this->belongsTo(DiagnosticResource::class, 'resource_id');
+    }
+
+    public function diagnosticStudies()
+    {
+        return $this->hasMany(DiagnosticStudy::class);
+    }
+
+    public function testOrders()
+    {
+        return $this->hasMany(TestOrder::class);
+    }
+
+    public function isCheckedIn(): bool
+    {
+        return !empty($this->order_number) || $this->status === 'checked_in';
     }
 }

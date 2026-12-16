@@ -145,7 +145,12 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
-        put(route('patients.update', patient.id));
+        put(route('patients.update', patient.id), {
+            preserveScroll: true,
+            onError: () => {
+                // Keep user on the form when validation fails (e.g. phone)
+            },
+        });
     };
 
     // Modal states
@@ -573,6 +578,7 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
                                             value={data.phone}
                                             onChange={(e) => setData('phone', e.target.value)}
                                         />
+                                        <InputError message={errors.phone} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="email" value="Email Address" />
@@ -583,6 +589,7 @@ export default function Edit({ auth, patient, classifications, hospitals, doctor
                                             value={data.email}
                                             onChange={(e) => setData('email', e.target.value)}
                                         />
+                                        <InputError message={errors.email} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="occupation" value="Occupation" />

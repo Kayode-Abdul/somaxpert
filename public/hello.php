@@ -1,1 +1,4 @@
-<?php echo "hello";
+<?php
+
+http_response_code(404);
+exit('Not found');

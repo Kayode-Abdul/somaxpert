@@ -47,7 +47,8 @@ return [
     |
     */
 
-    'expiration' => null,
+    // Desktop sync tokens expire after 30 days by default (override with SANCTUM_TOKEN_EXPIRATION minutes).
+    'expiration' => env('SANCTUM_TOKEN_EXPIRATION', 60 * 24 * 30),
 
     /*
     |--------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\LabUnique;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StorePatientRequest extends FormRequest
@@ -23,13 +24,23 @@ class StorePatientRequest extends FormRequest
     {
         return [
             'patient_type' => 'required|string|in:walk-in,hmo,referred',
-            'patient_id' => 'nullable|string|unique:patients,patient_id',
+            'patient_id' => ['nullable', 'string', LabUnique::rule('patients', 'patient_id')],
             'title' => 'nullable|string|max:10',
             'first_name' => 'required|string|max:255',
             'last_name' => 'nullable|string|max:255',
             'other_names' => 'nullable|string|max:255',
-            'email' => 'nullable|email|max:255',
-            'phone' => 'nullable|string|max:20|unique:patients,phone',
+            'email' => [
+                'nullable',
+                'email',
+                'max:255',
+                new \App\Rules\UniqueEncryptedPatientField('email'),
+            ],
+            'phone' => [
+                'nullable',
+                'string',
+                'max:30',
+                new \App\Rules\UniqueEncryptedPatientField('phone'),
+            ],
             'date_of_birth' => 'nullable|date',
             'sex' => 'nullable|string|in:Male,Female,Other',
             'blood_group' => 'nullable|string|max:5',

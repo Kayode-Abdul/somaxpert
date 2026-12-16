@@ -112,6 +112,7 @@ class PaymentController extends Controller
 
         $query = Payment::where('payments.lab_id', auth()->user()->lab_id)
             ->join('test_orders', 'payments.test_order_id', '=', 'test_orders.id')
+            ->whereNull('test_orders.deleted_at')
             ->select(
                 'payments.payment_id', 
                 'payments.payment_date', 
@@ -149,8 +150,14 @@ class PaymentController extends Controller
 
         $payments = $query->orderBy('created_at', 'desc')->orderBy('id', 'desc')->paginate(15)->withQueryString();
 
-        $orderNumbers = $payments->pluck('order_number');
-        $batchTests = TestOrder::with(['patient', 'test'])->whereIn('order_number', $orderNumbers)->get()->groupBy('order_number');
+        $orderNumbers = $payments->pluck('order_number')->filter()->unique()->values();
+        $batchTests = $orderNumbers->isNotEmpty()
+            ? TestOrder::with(['patient', 'test'])
+                ->where('lab_id', auth()->user()->lab_id)
+                ->whereIn('order_number', $orderNumbers)
+                ->get()
+                ->groupBy('order_number')
+            : collect([]);
 
         $payments->getCollection()->transform(function ($payment) use ($batchTests) {
             $batch = $batchTests->get($payment->order_number, collect([]));
@@ -171,7 +178,17 @@ class PaymentController extends Controller
             $payment->order_total_discount = $totalDiscount;
             $payment->order_total_billed = $totalBilled;
             $payment->order_total_paid = $totalPaid;
-            $payment->order_balance = max(0, $totalBilled - $totalPaid);
+            $balance = max(0, round($totalBilled - $totalPaid, 2));
+            $payment->order_balance = $balance;
+
+            if ($balance <= 0.009 && $totalBilled > 0) {
+                $payment->order_payment_status = 'paid';
+            } elseif ($totalPaid > 0) {
+                $payment->order_payment_status = 'partial';
+            } else {
+                $payment->order_payment_status = 'pending';
+            }
+
             $payment->patient = $batch->first()?->patient;
             return $payment;
         });

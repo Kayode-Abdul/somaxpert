@@ -20,11 +20,13 @@ export default function OtpVerificationModal({ show, onClose, onVerified, action
     const [cooldown, setCooldown] = useState(0);
 
     useEffect(() => {
-        let timer: NodeJS.Timeout;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         if (cooldown > 0) {
             timer = setTimeout(() => setCooldown(cooldown - 1), 1000);
         }
-        return () => clearTimeout(timer);
+        return () => {
+            if (timer !== undefined) clearTimeout(timer);
+        };
     }, [cooldown]);
 
     const handleSendOtp = async () => {

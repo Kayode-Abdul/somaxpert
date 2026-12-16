@@ -1,0 +1,78 @@
+# Usage (IMPORTANT: pass --env-file, otherwise Compose interpolates ${DB_*} from the
+# local dev .env, e.g. DB_USERNAME=root, which makes the MySQL container refuse to start):
+#
+#   docker compose --env-file .env.production up -d --build
+#   docker compose --env-file .env.production exec app php artisan migrate --force
+#   docker compose --env-file .env.production up -d --scale app=3   # horizontal scale
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+    target: app
+  image: somaxpert-app
+  env_file: .env.production
+  volumes:
+    - storage:/var/www/html/storage/app
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  app:
+    <<: *app
+
+  queue:
+    <<: *app
+    command: php artisan queue:work redis --tries=3 --timeout=290 --max-time=3600
+
+  scheduler:
+    <<: *app
+    command: php artisan schedule:work
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: web
+    image: somaxpert-web
+    ports: ["80:80"]
+    depends_on: [app]
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-somaxpert}
+      MYSQL_USER: ${DB_USERNAME:-somaxpert}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-change-me}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-change-me-root}
+    command: --innodb-buffer-pool-size=1G --max-connections=300
+    volumes: [mysql:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # volatile-lru: only keys WITH a TTL (cache, sessions, rate-limit counters) are evicted
+    # under memory pressure. allkeys-lru could silently evict queued jobs.
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy volatile-lru
+    volumes: [redis:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  mysql:
+  redis:
+  storage:

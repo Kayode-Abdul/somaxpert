@@ -1,6 +1,7 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
 import { PageProps } from '@/types';
+import Pagination from '@/Components/Pagination';
 import { Mail, Phone, MapPin, Calendar, Heart, Activity, User, ArrowLeft, Edit, FlaskConical, Clock, Eye, CheckCircle, Package, CreditCard } from 'lucide-react';
 
 interface Patient {
@@ -45,8 +46,12 @@ interface TestOrder {
     status: 'pending' | 'collected' | 'processing' | 'completed';
 }
 
-export default function Show({ auth, patient, orders }: PageProps<{ patient: Patient, orders: TestOrder[] }>) {
+export default function Show({ auth, patient, orders }: PageProps<{
+    patient: Patient;
+    orders: { data: TestOrder[]; links: any[] };
+}>) {
     const currency = auth?.user?.lab?.currency || '₦';
+    const orderRows = orders?.data || [];
 
     const getStatusColor = (status: string) => {
         switch (status) {
@@ -243,14 +248,14 @@ export default function Show({ auth, patient, orders }: PageProps<{ patient: Pat
                                             </tr>
                                         </thead>
                                         <tbody className="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-                                            {orders.length === 0 ? (
+                                            {orderRows.length === 0 ? (
                                                 <tr>
                                                     <td colSpan={5} className="px-6 py-8 text-center text-sm text-gray-500 italic">
                                                         No test orders found for this patient.
                                                     </td>
                                                 </tr>
                                             ) : (
-                                                orders.map((order) => (
+                                                orderRows.map((order) => (
                                                     <tr key={order.order_number} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
                                                         <td className="px-6 py-4 whitespace-nowrap">
                                                             <div className="flex flex-col">
@@ -300,6 +305,9 @@ export default function Show({ auth, patient, orders }: PageProps<{ patient: Pat
                                             )}
                                         </tbody>
                                     </table>
+                                </div>
+                                <div className="p-4 border-t dark:border-gray-700">
+                                    <Pagination links={orders?.links || []} />
                                 </div>
                             </div>
 

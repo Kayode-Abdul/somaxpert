@@ -55,6 +55,9 @@ trait HandlesImages
 
         // Attempt 2: Direct filesystem paths (multiple variations)
         $potentialPaths = [
+            // Electron / NativePHP userData storage (signature pads, logos, staff signatures)
+            \App\Services\FileEncryptionService::getNativeStoragePath('app/public/' . $cleanPath),
+            \App\Services\FileEncryptionService::getNativeStoragePath('app/public/public/' . $cleanPath),
             public_path($cleanPath),
             public_path('storage/' . $cleanPath),
             storage_path('app/public/' . $cleanPath),
@@ -83,12 +86,20 @@ trait HandlesImages
             }
         }
 
-        // Attempt 3: Fetch via URL (Hardened)
-        try {
-            $url = filter_var($path, FILTER_VALIDATE_URL) ? $path : asset('storage/' . $cleanPath);
-            return $this->externalImageToBase64($url);
-        } catch (\Exception $e) {
-            Log::error("Image Conversion Exhausted all attempts. Path: " . $path);
+        // Attempt 3: Fetch genuinely external HTTPS images only.
+        // Never curl back to our own /storage/{path} URL (requires auth, and deadlocks
+        // single-threaded Windows desktop php -S while wasting shared-host PHP workers).
+        if (filter_var($path, FILTER_VALIDATE_URL)) {
+            $host = strtolower((string) parse_url($path, PHP_URL_HOST));
+            $appHost = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+            $isLoopback = in_array($host, ['', '127.0.0.1', 'localhost', '::1', $appHost], true);
+            if (!$isLoopback) {
+                try {
+                    return $this->externalImageToBase64($path);
+                } catch (\Exception $e) {
+                    Log::error('Image Conversion Exhausted all attempts. Path: ' . $path);
+                }
+            }
         }
 
         return null;
@@ -146,8 +157,8 @@ trait HandlesImages
                 curl_setopt($ch, CURLOPT_URL, $url);
                 curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
                 curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-                curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, (bool) config('services.sync_ssl_verify', true));
+                curl_setopt($ch, CURLOPT_TIMEOUT, 5);
                 $image = curl_exec($ch);
                 curl_close($ch);
             }

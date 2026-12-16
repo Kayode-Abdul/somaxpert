@@ -76,20 +76,61 @@ class LedgerVerificationService
 
     public function lockSystem($reason)
     {
-        Log::critical("SYSTEM LOCKED: " . $reason);
-        file_put_contents(storage_path('framework/system.lock'), $reason);
+        Log::critical('SYSTEM LOCKED: ' . $reason);
+        @file_put_contents(storage_path('framework/system.lock'), (string) $reason);
+
+        // Also persist lock inside the database so simply deleting storage/framework/system.lock
+        // in %APPDATA% cannot silently unlock a tampered desktop instance.
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('system_settings')) {
+                DB::table('system_settings')->updateOrInsert(
+                    ['key' => 'system_tamper_lock'],
+                    ['value' => (string) $reason, 'updated_at' => now(), 'created_at' => now()]
+                );
+            }
+        } catch (\Throwable $e) {
+            // File lock already written above
+        }
     }
 
     public static function isSystemLocked()
     {
-        return file_exists(storage_path('framework/system.lock'));
+        if (file_exists(storage_path('framework/system.lock'))) {
+            return true;
+        }
+
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('system_settings')) {
+                $dbLock = DB::table('system_settings')->where('key', 'system_tamper_lock')->value('value');
+                if (is_string($dbLock) && trim($dbLock) !== '') {
+                    @file_put_contents(storage_path('framework/system.lock'), $dbLock);
+                    return true;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Ignore pre-migration startup
+        }
+
+        return false;
     }
-    
+
     public static function getLockReason()
     {
-        if (self::isSystemLocked()) {
+        if (file_exists(storage_path('framework/system.lock'))) {
             return file_get_contents(storage_path('framework/system.lock'));
         }
+
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('system_settings')) {
+                $dbLock = DB::table('system_settings')->where('key', 'system_tamper_lock')->value('value');
+                if (is_string($dbLock) && trim($dbLock) !== '') {
+                    return $dbLock;
+                }
+            }
+        } catch (\Throwable $e) {
+            // ignore
+        }
+
         return null;
     }
 }

@@ -38,7 +38,7 @@ export default function Toast({ message, type = 'success', duration = 5000, onCl
 
     return (
         <div
-            className={`fixed top-4 right-4 z-50 flex items-center p-4 rounded-lg border shadow-lg transition-all duration-300 transform ${isVisible ? 'translate-x-0 opacity-100' : 'translate-x-12 opacity-0'
+            className={`fixed top-4 right-4 z-50 flex items-center p-4 rounded-lg border shadow-lg transition-all duration-300 transform print:hidden ${isVisible ? 'translate-x-0 opacity-100' : 'translate-x-12 opacity-0'
                 } ${bgColors[type]}`}
         >
             <div className="flex-shrink-0">

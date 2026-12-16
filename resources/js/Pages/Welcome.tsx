@@ -34,8 +34,9 @@ interface SetupItem {
     fileUrl: string;
 }
 
-export default function Welcome({ auth }: PageProps) {
+export default function Welcome({ auth, canonicalUrl, app_version }: PageProps<{ canonicalUrl?: string }>) {
     const user = auth.user;
+    const appVersion = (app_version || '1.9.4').replace(/^v/i, '');
     const [showStickyBanner, setShowStickyBanner] = useState(true);
     const [selectedGuide, setSelectedGuide] = useState<'mac' | 'win' | null>(null);
 
@@ -71,9 +72,9 @@ export default function Welcome({ auth }: PageProps) {
             platform: 'Windows (x64)',
             icon: Monitor,
             size: '185 MB',
-            version: 'v1.9.0',
-            releaseDate: 'October 2026',
-            fileUrl: '/downloads/somaxpert-1.9.0-win.exe'
+            version: `v${appVersion}`,
+            releaseDate: 'December 2026',
+            fileUrl: `/downloads/somaxpert-${appVersion}-win.exe`
         },
         {
             id: 'desktop-mac-x64-dmg',
@@ -81,27 +82,137 @@ export default function Welcome({ auth }: PageProps) {
             description: 'Standalone desktop application image for Mac (Intel chips). Built for rapid clinical access, hotkey label printing, and local device interfacing.',
             platform: 'macOS (Intel)',
             icon: Monitor,
-            size: '141 MB',
-            version: 'v1.9.0',
-            releaseDate: 'September 2026',
-            fileUrl: '/downloads/somaxpert-1.9.0-mac.dmg'
+            size: '200 MB',
+            version: `v${appVersion}`,
+            releaseDate: 'December 2026',
+            fileUrl: `/downloads/somaxpert-${appVersion}-mac-x64.dmg`
         },
         {
             id: 'desktop-mac-arm64-dmg',
             title: 'LIMS Desktop Client (macOS Silicon)',
-            description: 'Standalone desktop application image for Mac (M1/M2/M3 chips). Built for rapid clinical access, hotkey label printing, and local device interfacing.',
-            platform: 'macOS (ARM64)',
+            description: 'Use the Intel build on Apple Silicon Macs via Rosetta until a native ARM64 package is published. Same features: offline sync, label printing, and local device interfacing.',
+            platform: 'macOS (ARM64 / Rosetta)',
             icon: Monitor,
-            size: '137 MB',
-            version: 'v1.9.0',
-            releaseDate: 'September 2026',
-            fileUrl: '/downloads/somaxpert-1.9.0-mac.dmg'
+            size: '200 MB',
+            version: `v${appVersion}`,
+            releaseDate: 'December 2026',
+            fileUrl: `/downloads/somaxpert-${appVersion}-mac-x64.dmg`
         }
     ];
 
+    const siteUrl = (canonicalUrl || 'https://somaxpert.com').replace(/\/$/, '');
+    const pageTitle = 'somaXpert — Clinical Laboratory LIMS & Desktop Client';
+    const pageDescription =
+        'somaXpert is a multi-tenant laboratory information management system (LIMS) for clinical labs: patient registration, billing, results, offline desktop sync, and hardware integration.';
+    // Prefer the wider brand mark for social previews (tall lone logo crops poorly on OG cards).
+    const ogImage = `${siteUrl}/somaxpert-logo-new-2.png`;
+    const ogImageAlt = 'somaXpert laboratory LIMS logo';
+    const jsonLd = {
+        '@context': 'https://schema.org',
+        '@graph': [
+            {
+                '@type': 'Organization',
+                '@id': `${siteUrl}/#organization`,
+                name: 'somaXpert',
+                url: siteUrl,
+                logo: {
+                    '@type': 'ImageObject',
+                    url: ogImage,
+                },
+            },
+            {
+                '@type': 'WebSite',
+                '@id': `${siteUrl}/#website`,
+                name: 'somaXpert',
+                url: siteUrl,
+                publisher: { '@id': `${siteUrl}/#organization` },
+                inLanguage: 'en',
+            },
+            {
+                '@type': 'WebPage',
+                '@id': `${siteUrl}/#webpage`,
+                url: siteUrl + '/',
+                name: pageTitle,
+                description: pageDescription,
+                isPartOf: { '@id': `${siteUrl}/#website` },
+                about: { '@id': `${siteUrl}/#software` },
+                inLanguage: 'en',
+            },
+            {
+                '@type': 'SoftwareApplication',
+                '@id': `${siteUrl}/#software`,
+                name: 'somaXpert',
+                applicationCategory: 'HealthApplication',
+                operatingSystem: 'Windows, macOS, Web',
+                description: pageDescription,
+                url: siteUrl,
+                image: ogImage,
+                offers: {
+                    '@type': 'Offer',
+                    availability: 'https://schema.org/InStock',
+                },
+                publisher: { '@id': `${siteUrl}/#organization` },
+            },
+            {
+                '@type': 'FAQPage',
+                '@id': `${siteUrl}/#faq`,
+                mainEntity: [
+                    {
+                        '@type': 'Question',
+                        name: 'How do I install somaXpert on macOS?',
+                        acceptedAnswer: {
+                            '@type': 'Answer',
+                            text: 'Open the DMG, drag somaXpert.app into Applications, then run: xattr -cr /Applications/somaXpert.app. This removes the Gatekeeper quarantine tag common for direct-distributed apps.',
+                        },
+                    },
+                    {
+                        '@type': 'Question',
+                        name: 'How do I install somaXpert on Windows?',
+                        acceptedAnswer: {
+                            '@type': 'Answer',
+                            text: 'Run the Windows installer. If SmartScreen appears, click More info, then Run anyway. The app installs and places a desktop shortcut.',
+                        },
+                    },
+                    {
+                        '@type': 'Question',
+                        name: 'Does somaXpert work offline?',
+                        acceptedAnswer: {
+                            '@type': 'Answer',
+                            text: 'Yes. The Windows and macOS desktop clients support offline specimen caching and sync securely with the cloud when connectivity returns.',
+                        },
+                    },
+                ],
+            },
+        ],
+    };
+
     return (
         <>
-            <Head title="LIMS Enterprise Portal & Setups" />
+            <Head title={pageTitle}>
+                <meta head-key="description" name="description" content={pageDescription} />
+                <meta
+                    head-key="keywords"
+                    name="keywords"
+                    content="LIMS, laboratory information management system, clinical lab software, medical laboratory software, offline LIMS, lab billing, test results, somaXpert"
+                />
+                <meta head-key="robots" name="robots" content="index, follow, max-image-preview:large" />
+                <link head-key="canonical" rel="canonical" href={`${siteUrl}/`} />
+                <meta head-key="og:type" property="og:type" content="website" />
+                <meta head-key="og:locale" property="og:locale" content="en_US" />
+                <meta head-key="og:site_name" property="og:site_name" content="somaXpert" />
+                <meta head-key="og:title" property="og:title" content={pageTitle} />
+                <meta head-key="og:description" property="og:description" content={pageDescription} />
+                <meta head-key="og:url" property="og:url" content={`${siteUrl}/`} />
+                <meta head-key="og:image" property="og:image" content={ogImage} />
+                <meta head-key="og:image:alt" property="og:image:alt" content={ogImageAlt} />
+                <meta head-key="twitter:card" name="twitter:card" content="summary_large_image" />
+                <meta head-key="twitter:title" name="twitter:title" content={pageTitle} />
+                <meta head-key="twitter:description" name="twitter:description" content={pageDescription} />
+                <meta head-key="twitter:image" name="twitter:image" content={ogImage} />
+                <meta head-key="twitter:image:alt" name="twitter:image:alt" content={ogImageAlt} />
+                <meta head-key="theme-color" name="theme-color" content="#3e8189" />
+                <script type="application/ld+json">{JSON.stringify(jsonLd)}</script>
+            </Head>
 
             <div className="min-h-screen bg-gray-50 text-gray-900 dark:bg-gray-950 dark:text-gray-100 transition-colors duration-200">
                 {/* Navbar */}
@@ -109,7 +220,7 @@ export default function Welcome({ auth }: PageProps) {
                     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                         <div className="flex h-16 justify-between items-center">
                             <div className="flex items-center gap-3">
-                                <img src="/somaxpert-logo-lone.png" className="h-10 w-auto object-contain" alt="somaXpert Icon" />
+                                <img src="/somaxpert-logo-lone.png" className="h-10 w-auto object-contain" alt="somaXpert laboratory LIMS logo" />
                                 <span className="font-extrabold text-2xl tracking-wider text-gray-900 dark:text-white font-sans">
                                     soma<span className="text-[#3e8189] dark:text-[#51cbce] font-light"><strong>X</strong>pert</span>
                                 </span>
@@ -187,12 +298,16 @@ export default function Welcome({ auth }: PageProps) {
                             <Shield className="h-3.5 w-3.5" />
                             Multi-Tenant LIMS Enterprise Infrastructure
                         </div>
+                        <p className="text-sm sm:text-base font-semibold tracking-[0.2em] uppercase text-[#3e8189] dark:text-[#51cbce] mb-4">
+                            somaXpert
+                        </p>
                         <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black text-gray-900 dark:text-white tracking-tight mb-6">
+                            <span className="block text-[#3e8189] dark:text-[#51cbce] mb-2">somaXpert</span>
                             Connect and Power Your <br />
-                            <span className="text-[#3e8189] dark:text-[#51cbce]">Clinical Laboratory</span>
+                            Clinical Laboratory
                         </h1>
                         <p className="max-w-3xl mx-auto text-base sm:text-lg text-gray-600 dark:text-gray-300 leading-relaxed mb-8">
-                            A unified software somaxpert built to power laboratories. Register patients, orchestrate billing, automate sample processing, and manage offline and online capacity using our desktop clients {/** and interfacing utilities */} .
+                            Unified laboratory information management for clinical labs. Register patients, orchestrate billing, automate sample processing, and keep working offline with our Windows and macOS desktop clients — syncing securely when you reconnect.
                         </p>
 
                         <div className="flex flex-wrap justify-center gap-4">
@@ -355,7 +470,7 @@ export default function Welcome({ auth }: PageProps) {
                 {/* Footer */}
                 <footer className="bg-white dark:bg-gray-950 border-t border-gray-200 dark:border-gray-900 py-12">
                     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-sm text-gray-500 dark:text-gray-400">
-                        <p>© {new Date().getFullYear()} Somaxpert Enterprise Laboratory Information Management System. All rights reserved.</p>
+                        <p>© {new Date().getFullYear()} somaXpert — Enterprise Laboratory Information Management System. All rights reserved.</p>
                         <p className="mt-2 text-xs text-gray-400 dark:text-gray-600">
                             Powering secure multi-tenant diagnostic clinics.
                         </p>
@@ -422,7 +537,7 @@ export default function Welcome({ auth }: PageProps) {
                                     <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-100 dark:border-gray-700">
                                         <h3 className="font-bold text-gray-900 dark:text-white mb-2">Step 1: Extract & Move</h3>
                                         <ul className="list-decimal pl-4 space-y-1 text-gray-600 dark:text-gray-400">
-                                            <li>Open the downloaded <code>somaxpert-1.9.0-x64.dmg</code> or <code>arm64.dmg</code></li>
+                                            <li>Open the downloaded <code>{`somaxpert-${appVersion}-mac-x64.dmg`}</code></li>
                                             <li>Drag <strong>somaXpert.app</strong> into your Mac's Applications folder.</li>
                                         </ul>
                                     </div>
@@ -444,7 +559,7 @@ export default function Welcome({ auth }: PageProps) {
                                     <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-100 dark:border-gray-700">
                                         <h3 className="font-bold text-gray-900 dark:text-white mb-3">How to bypass the blue SmartScreen:</h3>
                                         <ol className="list-decimal pl-4 space-y-2 text-gray-600 dark:text-gray-400">
-                                            <li>Run the <code>somaxpert-1.9.0-win.exe</code> installer.</li>
+                                            <li>Run the <code>{`somaxpert-${appVersion}-win.exe`}</code> installer.</li>
                                             <li>When the blue "Windows protected your PC" screen appears, click the <strong>"More info"</strong> text link just beneath the warning.</li>
                                             <li>A new button will appear at the bottom. Click <strong>"Run anyway"</strong>.</li>
                                         </ol>

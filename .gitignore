@@ -19,6 +19,11 @@
 /public/storage
 /storage/*.key
 /storage/pail
+/storage/sync_token.txt
+/storage/last_sync_time.txt
+/storage/pull_checkpoint.json
+/storage/sync_progress.json
+/storage/app_key.txt
 /vendor
 Homestead.json
 Homestead.yaml

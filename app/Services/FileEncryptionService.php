@@ -17,18 +17,30 @@ class FileEncryptionService
     }
 
     /**
-     * Get the native storage path (similar to RunSyncEngine logic).
+     * Resolve desktop userData storage root (Electron sets NATIVEPHP_STORAGE_PATH).
+     * Never guess APP_NAME folders — that points at the wrong tree on Windows.
      */
-    public static function getNativeStoragePath(string $path): string
+    public static function getNativeStoragePath(string $path = ''): string
     {
-        if (str_starts_with($path, '/')) {
-            $path = ltrim($path, '/');
+        $path = ltrim(str_replace('\\', '/', $path), '/');
+
+        $base = env('NATIVEPHP_STORAGE_PATH')
+            ?: getenv('NATIVEPHP_STORAGE_PATH')
+            ?: null;
+
+        if (!$base) {
+            // Electron userData layout: %APPDATA%/somaxpert/storage (see main.cjs)
+            $appData = getenv('APPDATA') ?: (getenv('HOME') ? (getenv('HOME') . '/Library/Application Support') : null);
+            $base = $appData
+                ? rtrim($appData, '/\\') . DIRECTORY_SEPARATOR . 'somaxpert' . DIRECTORY_SEPARATOR . 'storage'
+                : storage_path();
         }
 
-        $appDataPath = env('APPDATA') ?: (env('HOME') . '/Library/Application Support');
-        $appName = env('APP_NAME', 'Somaxpert'); // fallback
-        
-        return $appDataPath . '/' . $appName . '/storage/app/public/' . $path;
+        if ($path === '') {
+            return rtrim($base, '/\\');
+        }
+
+        return rtrim($base, '/\\') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
     }
 
     /**

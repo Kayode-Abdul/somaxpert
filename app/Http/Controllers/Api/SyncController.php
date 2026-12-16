@@ -3,66 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Support\SyncSchema;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class SyncController extends Controller
 {
-    public static $foreignKeyMap = [
-        'doctors' => [
-            'hospital_id' => 'hospitals',
-        ],
-        'tests' => [
-            'category_id' => 'test_categories',
-            'parent_id' => 'tests',
-        ],
-        'patients' => [
-            'hospital_id' => 'hospitals',
-            'doctor_id' => 'doctors',
-            'hmo_id' => 'hmos',
-            'patient_classification_id' => 'patient_classifications',
-        ],
-        'test_hmo_prices' => [
-            'test_id' => 'tests',
-            'hmo_id' => 'hmos',
-        ],
-        'test_hospital_prices' => [
-            'test_id' => 'tests',
-            'hospital_id' => 'hospitals',
-        ],
-        'test_orders' => [
-            'patient_id' => 'patients',
-            'test_id' => 'tests',
-            'ordered_by' => 'users',
-            'hospital_id' => 'hospitals',
-            'doctor_id' => 'doctors',
-            'hmo_id' => 'hmos',
-        ],
-        'test_results' => [
-            'test_order_id' => 'test_orders',
-            'verified_by' => 'users',
-        ],
-        'specimens' => [
-            'test_order_id' => 'test_orders',
-            'collected_by' => 'users',
-        ],
-        'payments' => [
-            'test_order_id' => 'test_orders',
-            'processed_by' => 'users',
-        ],
-        'appointments' => [
-            'patient_id' => 'patients',
-            'test_id' => 'tests',
-        ],
-        'patient_wallet_transactions' => [
-            'patient_id' => 'patients',
-            'processed_by' => 'users',
-        ],
-        'audit_logs' => [
-            'user_id' => 'users',
-        ],
-    ];
+    public static $foreignKeyMap = SyncSchema::FOREIGN_KEY_MAP;
 
     /**
      * Attach parent sync_ids to records as _fk_* metadata so relationships
@@ -108,6 +57,35 @@ class SyncController extends Controller
     }
 
     /**
+     * Per-request memo of parentTable => [sync_id => local id], filled in bulk.
+     */
+    protected array $fkCache = [];
+
+    /**
+     * Bulk-load parent ids for every _fk_* reference in a batch (1 query per FK column
+     * instead of 1 query per record per FK column).
+     */
+    protected function prefetchForeignKeys(string $tableName, array $records): void
+    {
+        foreach (self::$foreignKeyMap[$tableName] ?? [] as $fkColumn => $parentTable) {
+            $metaKey = '_fk_' . $fkColumn;
+            $syncIds = [];
+            foreach ($records as $r) {
+                $r = (array) $r;
+                if (!empty($r[$metaKey]) && !isset($this->fkCache[$parentTable][$r[$metaKey]])) {
+                    $syncIds[$r[$metaKey]] = true;
+                }
+            }
+            foreach (array_chunk(array_keys($syncIds), 1000) as $chunk) {
+                $map = DB::table($parentTable)->whereIn('sync_id', $chunk)->pluck('id', 'sync_id')->toArray();
+                foreach ($chunk as $sid) {
+                    $this->fkCache[$parentTable][$sid] = $map[$sid] ?? null;
+                }
+            }
+        }
+    }
+
+    /**
      * Resolve _fk_* metadata keys to local primary keys using the parent sync_id.
      */
     protected function resolveForeignKeys(string $tableName, array &$recordData, array &$batchInsertedIds = []): void
@@ -123,7 +101,13 @@ class SyncController extends Controller
 
             if (!empty($recordData[$metaKey])) {
                 $parentSyncId = $recordData[$metaKey];
-                $resolvedId = DB::table($parentTable)->where('sync_id', $parentSyncId)->value('id');
+                if (array_key_exists($parentSyncId, $this->fkCache[$parentTable] ?? []) && $this->fkCache[$parentTable][$parentSyncId] !== null) {
+                    $resolvedId = $this->fkCache[$parentTable][$parentSyncId];
+                } else {
+                    // Parent may have been inserted earlier in this same request
+                    $resolvedId = DB::table($parentTable)->where('sync_id', $parentSyncId)->value('id');
+                    $this->fkCache[$parentTable][$parentSyncId] = $resolvedId;
+                }
             }
 
             // Fallback: check if the client ID was mapped in the current batch
@@ -168,11 +152,12 @@ class SyncController extends Controller
             // Enforce topological order so parent tables are inserted before children
             $orderedPayload = [];
             foreach ($this->getAllowedSyncTables() as $table) {
-                if (isset($payload[$table])) {
+                if (isset($payload[$table]) && Schema::hasTable($table)) {
                     $orderedPayload[$table] = $payload[$table];
                 }
             }
 
+            $canManageStaff = $user->isAdmin() || $user->hasPermission('staff.manage');
             $reassignedOrders = []; // old_order_number => new_order_number
 
             foreach ($orderedPayload as $tableName => &$records) {
@@ -183,6 +168,22 @@ class SyncController extends Controller
 
                 $tableResults = ['inserted' => 0, 'updated' => 0, 'skipped' => 0];
                 $validColumns = \Illuminate\Support\Facades\Schema::getColumnListing($tableName);
+
+                // Bulk prefetch: parents for FK translation + existing rows by sync_id
+                $this->prefetchForeignKeys($tableName, $records);
+                $incomingSyncIds = [];
+                foreach ($records as $r) {
+                    $r = (array) $r;
+                    if (!empty($r['sync_id'])) {
+                        $incomingSyncIds[] = $r['sync_id'];
+                    }
+                }
+                $existingBySyncId = [];
+                foreach (array_chunk(array_unique($incomingSyncIds), 1000) as $chunk) {
+                    foreach (DB::table($tableName)->whereIn('sync_id', $chunk)->get() as $row) {
+                        $existingBySyncId[$row->sync_id] = $row;
+                    }
+                }
 
                 foreach ($records as $rawRecordData) {
                     $recordData = (array)$rawRecordData;
@@ -196,8 +197,8 @@ class SyncController extends Controller
                     // Dynamically resolve foreign keys to Server primary IDs using sync_ids
                     $this->resolveForeignKeys($tableName, $recordData, $batchInsertedIds);
 
-                    // Look for existing record on live server via sync_id
-                    $existingRecord = DB::table($tableName)->where('sync_id', $recordData['sync_id'])->first();
+                    // Look for existing record on live server via sync_id (prefetched)
+                    $existingRecord = $existingBySyncId[$recordData['sync_id']] ?? null;
 
                     unset($recordData['id']); // Never overwrite the auto-increment ID on the live server
                     $recordData['is_synced'] = true;
@@ -205,6 +206,18 @@ class SyncController extends Controller
                     // SECURITY: Strip sensitive fields that the client shouldn't modify
                     if ($tableName === 'users') {
                         unset($recordData['is_super_admin']);
+                        if (!$canManageStaff) {
+                            // Non-admin sync tokens cannot create/edit other staff or escalate privileges.
+                            if (!$existingRecord || (int) $existingRecord->id !== (int) $user->id) {
+                                $tableResults['skipped']++;
+                                continue;
+                            }
+                            unset($recordData['role'], $recordData['permissions'], $recordData['is_active'], $recordData['password']);
+                        }
+                    }
+                    if ($tableName === 'roles' && !$canManageStaff) {
+                        $tableResults['skipped']++;
+                        continue;
                     }
                     if ($tableName === 'labs') {
                         unset($recordData['expires_at'], $recordData['license_signature'], $recordData['is_active'], $recordData['subscription_status']);
@@ -232,6 +245,8 @@ class SyncController extends Controller
                         }
 
                         $newServerId = DB::table($tableName)->insertGetId($cleanRecordData);
+                        $existingBySyncId[$cleanRecordData['sync_id']] = (object) array_merge($cleanRecordData, ['id' => $newServerId]);
+                        $this->fkCache[$tableName][$cleanRecordData['sync_id']] = $newServerId;
                         if ($clientLocalId) {
                             $batchInsertedIds[$tableName][$clientLocalId] = $newServerId;
                         }
@@ -261,7 +276,7 @@ class SyncController extends Controller
                         else {
                             // Self-healing: if foreign keys (e.g. patient_id or test_order_id) are different or broken, heal them
                             $healUpdates = [];
-                            foreach ($this->foreignKeyMap[$tableName] ?? [] as $fkColumn => $parentTable) {
+                            foreach (self::$foreignKeyMap[$tableName] ?? [] as $fkColumn => $parentTable) {
                                 if (isset($cleanRecordData[$fkColumn]) && $cleanRecordData[$fkColumn] != ($existingRecord->{$fkColumn} ?? null)) {
                                     $healUpdates[$fkColumn] = $cleanRecordData[$fkColumn];
                                 }
@@ -294,11 +309,15 @@ class SyncController extends Controller
             DB::rollBack();
             Log::error('Offline Sync Push Failed: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
-            return response()->json([
+            $body = [
                 'status' => 'error',
                 'message' => 'An error occurred processing the sync data.',
-                'error' => $e->getMessage()
-            ], 500);
+            ];
+            if (config('app.debug')) {
+                $body['error'] = $e->getMessage();
+            }
+
+            return response()->json($body, 500);
         }
     }
 
@@ -308,6 +327,11 @@ class SyncController extends Controller
      */
     public function pull(Request $request)
     {
+        // Shared hosting: finish one page before PHP / proxy timeouts (typically 30–120s).
+        $httpTimeout = max(15, min(300, (int) config('services.sync_http_timeout', 60)));
+        @set_time_limit(max(60, $httpTimeout + 30));
+        @ini_set('memory_limit', '256M');
+
         $user = $request->user();
         $labId = $user ? $user->lab_id : null;
 
@@ -317,30 +341,76 @@ class SyncController extends Controller
 
         $lastSyncTime = $request->input('last_sync_time', '2000-01-01 00:00:00');
         $table = $request->input('table');
-        $page = $request->input('page', 1);
-        $limit = $request->input('limit', 2000);
+        $page = (int) $request->input('page', 1);
+        // Cap pages using SYNC_BATCH_SIZE so shared-host operators can throttle sync
+        // page sizes from .env without rebuilding desktop clients (clamped 50..1000).
+        $maxBatch = max(50, min(1000, (int) config('services.sync_batch_size', 500)));
+        $defaultLimit = min(250, $maxBatch);
+        $limit = min(max((int) $request->input('limit', $defaultLimit), 1), $maxBatch);
+        // Keyset cursor (preferred): resume strictly after (cursor_time, cursor_id).
+        $cursorTime = $request->input('cursor_time');
+        $cursorId = $request->input('cursor_id');
         
         $pullData = [];
         $hasMore = false;
+        $nextCursor = null;
 
-        if ($table && in_array($table, $this->getAllowedSyncTables())) {
-            $query = DB::table($table)->where('last_modified_at', '>', $lastSyncTime);
-            if ($table === 'labs') {
-                $query->where('id', $labId);
-            } else {
-                $query->where('lab_id', $labId);
-            }
-            
-            $paginator = $query->paginate($limit, ['*'], 'page', $page);
-            $records = collect($paginator->items())->map(fn($r) => (array)$r)->toArray();
+        if ($table) {
+            // Explicit table requested: never fall through to an unpaginated multi-table dump
+            // when a desktop requests a newer optional table not yet present or migrated here.
+            if (in_array($table, $this->getAllowedSyncTables(), true)
+                && Schema::hasTable($table)
+                && Schema::hasColumn($table, 'last_modified_at')
+            ) {
+                $query = DB::table($table)->where('last_modified_at', '>', $lastSyncTime);
+                if ($table === 'labs') {
+                    $query->where('id', $labId);
+                } else {
+                    $query->where('lab_id', $labId);
+                }
 
-            if (!empty($records)) {
-                $this->attachForeignSyncIds($table, $records);
-                $pullData[$table] = $records;
+                if ($cursorTime !== null && $cursorId !== null) {
+                    // Keyset pagination: O(log n) per page, no COUNT(*), and stable even
+                    // when rows are modified while a long pull is in progress.
+                    $query->where(function ($q) use ($cursorTime, $cursorId) {
+                        $q->where('last_modified_at', '>', $cursorTime)
+                          ->orWhere(function ($q2) use ($cursorTime, $cursorId) {
+                              $q2->where('last_modified_at', '=', $cursorTime)->where('id', '>', (int) $cursorId);
+                          });
+                    });
+                    $rows = $query->orderBy('last_modified_at')->orderBy('id')->limit($limit + 1)->get();
+                } else {
+                    // Legacy offset mode (older desktop builds) – no COUNT(*) query.
+                    $rows = $query->orderBy('last_modified_at')->orderBy('id')
+                        ->offset(($page - 1) * $limit)->limit($limit + 1)->get();
+                }
+
+                $hasMore = $rows->count() > $limit;
+                $rows = $rows->take($limit);
+                $records = $rows->map(fn($r) => (array)$r)->values()->toArray();
+
+                if (!empty($records)) {
+                    $last = end($records);
+                    $nextCursor = ['time' => $last['last_modified_at'], 'id' => $last['id']];
+                    if ($table === 'labs') {
+                        $labModel = \App\Models\Lab::find($labId);
+                        $cloudSig = $labModel ? \App\Support\LicenseSigner::signCloudEd25519($labModel) : null;
+                        if ($cloudSig !== null) {
+                            foreach ($records as &$rec) {
+                                $rec['license_signature'] = $cloudSig;
+                            }
+                            unset($rec);
+                        }
+                    }
+                    $this->attachForeignSyncIds($table, $records);
+                    $pullData[$table] = $records;
+                }
             }
-            $hasMore = $paginator->hasMorePages();
         } else {
             foreach ($this->getAllowedSyncTables() as $tableName) {
+                if (!Schema::hasTable($tableName) || !Schema::hasColumn($tableName, 'last_modified_at')) {
+                    continue;
+                }
                 $query = DB::table($tableName)->where('last_modified_at', '>', $lastSyncTime);
                 
                 // SECURITY: Only pull records for this specific lab
@@ -350,7 +420,13 @@ class SyncController extends Controller
                     $query->where('lab_id', $labId);
                 }
                 
-                $records = $query->get()->map(fn($r) => (array)$r)->toArray();
+                // Capped per table so large labs can't exhaust server memory.
+                $records = $query->orderBy('last_modified_at')->orderBy('id')
+                    ->limit($limit + 1)->get()->map(fn($r) => (array)$r)->toArray();
+                if (count($records) > $limit) {
+                    array_pop($records);
+                    $hasMore = true;
+                }
 
                 if (!empty($records)) {
                     $this->attachForeignSyncIds($tableName, $records);
@@ -363,7 +439,9 @@ class SyncController extends Controller
             'status' => 'success',
             'server_time' => now()->toDateTimeString(),
             'sync_data' => $pullData,
-            'has_more' => $hasMore
+            'has_more' => $hasMore,
+            'next_cursor' => $nextCursor,
+            'limit' => $limit,
         ]);
     }
 
@@ -375,17 +453,55 @@ class SyncController extends Controller
         $credentials = $request->validate([
             'email' => 'required|email',
             'password' => 'required',
+            'lab_sync_id' => 'nullable|string',
         ]);
 
-        $user = \App\Models\User::where('email', $credentials['email'])->first();
+        // Emails are unique per lab — several user rows may share an address.
+        $candidates = \App\Models\User::withoutGlobalScopes()
+            ->whereNull('deleted_at')
+            ->whereRaw('LOWER(email) = ?', [strtolower($credentials['email'])])
+            ->where('is_active', true)
+            ->get();
 
-        if ($user && \Illuminate\Support\Facades\Hash::check($credentials['password'], $user->password)) {
+        $user = null;
+        foreach ($candidates as $candidate) {
+            if (!\Illuminate\Support\Facades\Hash::check($credentials['password'], $candidate->password)) {
+                continue;
+            }
+            $user = $candidate;
+            break;
+        }
+
+        if ($user && !empty($credentials['lab_sync_id'])) {
+            $preferred = $candidates->first(function ($candidate) use ($credentials) {
+                if (!\Illuminate\Support\Facades\Hash::check($credentials['password'], $candidate->password)) {
+                    return false;
+                }
+                $lab = $candidate->lab ?: \App\Models\Lab::find($candidate->lab_id);
+
+                return $lab && $lab->sync_id === $credentials['lab_sync_id'];
+            });
+            if ($preferred) {
+                $user = $preferred;
+            }
+        }
+
+        if ($user) {
             $lab = $user->lab ?: \App\Models\Lab::find($user->lab_id);
+            $labPayload = $lab ? $lab->toArray() : null;
+            if ($lab && is_array($labPayload)) {
+                $cloudSig = \App\Support\LicenseSigner::signCloudEd25519($lab);
+                if ($cloudSig !== null) {
+                    $labPayload['license_signature'] = $cloudSig;
+                }
+            }
 
+            // Never expose password hashes. Desktop clients re-hash the plaintext
+            // password they already collected during local provisioning.
             return response()->json([
                 'status' => 'success',
-                'user' => $user->makeVisible(['password']), // Password hash needed for local login
-                'lab' => $lab,
+                'user' => $user->makeHidden(['password', 'remember_token'])->toArray(),
+                'lab' => $labPayload,
                 'token' => $user->createToken('desktop-sync')->plainTextToken,
                 'message' => 'Authentication successful'
             ]);
@@ -407,53 +523,71 @@ class SyncController extends Controller
             'lab_sync_id' => 'required|string',
         ]);
 
-        $key = \App\Models\AccessKey::where('key', $request->access_key)
-            ->where('is_activated', false)
-            ->first();
+        return DB::transaction(function () use ($request) {
+            $key = \App\Models\AccessKey::where('key', $request->access_key)
+                ->where('is_activated', false)
+                ->lockForUpdate()
+                ->first();
 
-        if (!$key) {
+            if (!$key) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Invalid or already activated access key.'
+                ], 422);
+            }
+
+            $lab = \App\Models\Lab::where('sync_id', $request->lab_sync_id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$lab) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Laboratory not found on the live server.'
+                ], 404);
+            }
+
+            // Keys pre-assigned to a lab may only be redeemed for that lab.
+            // Unassigned keys (lab_id null) bind to the activating lab on first use.
+            if ($key->lab_id !== null && (int) $key->lab_id !== (int) $lab->id) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'This access key is not valid for the selected laboratory.'
+                ], 422);
+            }
+
+            // Calculate new expiry date on the live server
+            $currentExpiry = $lab->expires_at && $lab->expires_at->isFuture()
+                ? $lab->expires_at->copy()
+                : now();
+
+            $newExpiry = $currentExpiry->addDays($key->duration_days);
+
+            // Update Lab on live server
+            $lab->update([
+                'expires_at' => $newExpiry,
+                'is_active' => true,
+            ]);
+
+            // Mark Key as activated on live server
+            $key->update([
+                'lab_id' => $lab->id,
+                'is_activated' => true,
+                'activated_at' => now(),
+                'expires_at' => $newExpiry,
+            ]);
+
+            $lab->refresh();
+            $cloudSig = \App\Support\LicenseSigner::signCloudEd25519($lab);
+
             return response()->json([
-                'status' => 'error',
-                'message' => 'Invalid or already activated access key.'
-            ], 422);
-        }
-
-        $lab = \App\Models\Lab::where('sync_id', $request->lab_sync_id)->first();
-
-        if (!$lab) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Laboratory not found on the live server.'
-            ], 404);
-        }
-
-        // Calculate new expiry date on the live server
-        $currentExpiry = $lab->expires_at && $lab->expires_at->isFuture()
-            ? $lab->expires_at
-            : now();
-
-        $newExpiry = $currentExpiry->addDays($key->duration_days);
-
-        // Update Lab on live server
-        $lab->update([
-            'expires_at' => $newExpiry,
-            'is_active' => true,
-        ]);
-
-        // Mark Key as activated on live server
-        $key->update([
-            'lab_id' => $lab->id,
-            'is_activated' => true,
-            'activated_at' => now(),
-            'expires_at' => $newExpiry,
-        ]);
-
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Activation successful.',
-            'new_expires_at' => $newExpiry->toIso8601String(),
-            'duration_days' => $key->duration_days
-        ]);
+                'status' => 'success',
+                'message' => 'Activation successful.',
+                'new_expires_at' => $newExpiry->toIso8601String(),
+                'duration_days' => $key->duration_days,
+                'license_signature' => $cloudSig,
+            ]);
+        });
     }
 
     /**
@@ -462,35 +596,58 @@ class SyncController extends Controller
     public function pushMedia(Request $request)
     {
         $user = $request->user();
-        $labId = $user ? $user->lab_id : null;
+        $lab = $user?->lab ?: ($user?->lab_id ? \App\Models\Lab::find($user->lab_id) : null);
 
-        if (!$labId) {
+        if (!$lab) {
             return response()->json(['message' => 'Unauthorized', 'status' => 'error'], 403);
         }
 
+        $path = ltrim(str_replace('\\', '/', (string) $request->input('path')), '/');
+        $isStudyAttachment = str_starts_with($path, 'diagnostic_studies/');
+
         $request->validate([
-            'path' => 'required|string',
-            'file' => 'required|file',
+            'path' => 'required|string|max:500',
+            'file' => $isStudyAttachment
+                ? 'required|file|max:51200'
+                : \App\Support\ImageUpload::syncFileRules(10240),
         ]);
 
-        $path = $request->input('path');
-
-        // Security: Prevent path traversal
-        if (str_contains($path, '../')) {
-            return response()->json(['message' => 'Invalid path', 'status' => 'error'], 400);
+        if (str_contains($path, '..') || !\App\Support\LabMediaPath::isAllowedForLab($path, $lab)) {
+            return response()->json(['message' => 'Invalid path for this laboratory', 'status' => 'error'], 400);
         }
 
-        // Remove leading slash if any
-        $path = ltrim($path, '/');
-        
+        // Path extension must match allowed media types (keep basename — DB rows reference it).
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $allowedExt = $isStudyAttachment
+            ? array_values(array_unique(array_merge(\App\Support\ImageUpload::ALLOWED_MIMES, ['pdf', 'dcm', 'dicom', 'txt', 'csv'])))
+            : \App\Support\ImageUpload::ALLOWED_MIMES;
+        if (!in_array($ext, $allowedExt, true)) {
+            return response()->json(['message' => 'Invalid media file extension', 'status' => 'error'], 400);
+        }
+
         $file = $request->file('file');
-        
         $directory = dirname($path);
         $filename = basename($path);
-        
-        // Use their custom 'public_html' disk if available, otherwise 'public'
-        $disk = config('filesystems.disks.public_html') ? 'public_html' : 'public';
-        $file->storeAs($directory, $filename, $disk);
+        $targetDir = $directory === '.' ? '' : $directory;
+
+        // Always store on Laravel's canonical 'public' disk (matches LabSettings/Profile/Staff uploads).
+        // If a separate legacy 'public_html' disk root is configured on shared hosting, mirror there too.
+        $file->storeAs($targetDir, $filename, 'public');
+        $publicRoot = realpath((string) config('filesystems.disks.public.root')) ?: (string) config('filesystems.disks.public.root');
+        $publicHtmlRoot = config('filesystems.disks.public_html.root');
+        if (is_string($publicHtmlRoot) && $publicHtmlRoot !== '') {
+            $resolvedPublicHtml = realpath($publicHtmlRoot) ?: $publicHtmlRoot;
+            if (rtrim(str_replace('\\', '/', $resolvedPublicHtml), '/') !== rtrim(str_replace('\\', '/', $publicRoot), '/')) {
+                try {
+                    $src = \Illuminate\Support\Facades\Storage::disk('public')->path($path);
+                    if (is_file($src)) {
+                        \Illuminate\Support\Facades\Storage::disk('public_html')->put($path, file_get_contents($src));
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Sync pushMedia mirror to public_html failed: ' . $e->getMessage());
+                }
+            }
+        }
 
         return response()->json([
             'status' => 'success',
@@ -504,9 +661,9 @@ class SyncController extends Controller
     public function pullMedia(Request $request)
     {
         $user = $request->user();
-        $labId = $user ? $user->lab_id : null;
+        $lab = $user?->lab ?: ($user?->lab_id ? \App\Models\Lab::find($user->lab_id) : null);
 
-        if (!$labId) {
+        if (!$lab) {
             return response()->json(['message' => 'Unauthorized', 'status' => 'error'], 403);
         }
 
@@ -515,16 +672,42 @@ class SyncController extends Controller
             return response()->json(['message' => 'Path required', 'status' => 'error'], 400);
         }
 
-        // Security: Prevent path traversal
-        $path = ltrim($path, '/');
-        if (str_contains($path, '../')) {
-            return response()->json(['message' => 'Invalid path', 'status' => 'error'], 400);
+        $path = \App\Support\LabMediaPath::normalize((string) $path);
+        if (str_contains($path, '..') || !\App\Support\LabMediaPath::isAllowedForLab($path, $lab)) {
+            return response()->json(['message' => 'Invalid path for this laboratory', 'status' => 'error'], 400);
         }
 
-        $diskName = config('filesystems.disks.public_html') ? 'public_html' : 'public';
-        $fullPath = \Illuminate\Support\Facades\Storage::disk($diskName)->path($path);
+        // Check every storage location where web uploads or legacy shared-host files may reside,
+        // matching StorageMediaController so a custom live public_html root never causes 404s.
+        $variants = array_values(array_unique(array_filter([
+            $path,
+            str_starts_with($path, 'public/') ? substr($path, 7) : ('public/' . $path),
+        ])));
 
-        if (!file_exists($fullPath)) {
+        $candidates = [];
+        foreach ($variants as $rel) {
+            $candidates[] = storage_path('app/public/' . $rel);
+            $candidates[] = storage_path('app/' . $rel);
+            $candidates[] = public_path('storage/' . $rel);
+
+            $publicHtmlRoot = config('filesystems.disks.public_html.root');
+            if (is_string($publicHtmlRoot) && $publicHtmlRoot !== '') {
+                $root = rtrim(str_replace('\\', '/', $publicHtmlRoot), '/');
+                $candidates[] = $root . '/' . $rel;
+                $candidates[] = $root . '/storage/' . $rel;
+                $candidates[] = $root . '/app/public/' . $rel;
+            }
+        }
+
+        $fullPath = null;
+        foreach ($candidates as $candidate) {
+            if (is_file($candidate)) {
+                $fullPath = $candidate;
+                break;
+            }
+        }
+
+        if (!$fullPath) {
             return response()->json(['message' => 'File not found', 'status' => 'error'], 404);
         }
 
@@ -534,7 +717,7 @@ class SyncController extends Controller
             $contents = \App\Services\FileEncryptionService::getDecryptedContents($fullPath);
             $finfo = new \finfo(FILEINFO_MIME_TYPE);
             $mime = $finfo->buffer($contents);
-            
+
             return response($contents, 200)->header('Content-Type', $mime)
                 ->header('Content-Disposition', 'attachment; filename="' . basename($fullPath) . '"');
         } catch (\Exception $e) {
@@ -548,41 +731,7 @@ class SyncController extends Controller
      */
     protected function getAllowedSyncTables(): array
     {
-        return [
-            // 1. Core / Independent Tables
-            'labs',
-            'departments',
-            'test_categories',
-            'patient_classifications',
-            'hmos',
-            'hospitals',
-            'doctors',
-            'users',
-            'tests',
-
-            // 2. Depends on 1
-            'patients',
-            'test_hmo_prices',
-            'test_hospital_prices',
-            'expenses',
-
-            // 3. Depends on 2 (Orders & Transactions)
-            'test_orders',
-            'appointments',
-            'patient_wallet_transactions',
-
-            // 4. Depends on 3 (Results, Specimens, Payments)
-            'specimens',
-            'test_results',
-            'payments',
-
-            // 5. Microbiology / Culture (Depends on test_results)
-            'culture_isolates',
-            'sensitivities',
-
-            // 6. Audit Logs
-            'audit_logs'
-        ];
+        return SyncSchema::TABLES;
     }
 
     /**

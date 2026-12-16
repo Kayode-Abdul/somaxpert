@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\LabUnique;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateTestRequest extends FormRequest
@@ -12,6 +13,15 @@ class UpdateTestRequest extends FormRequest
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        foreach (['critical_low', 'critical_high', 'critical_note'] as $field) {
+            if ($this->has($field) && $this->input($field) === '') {
+                $this->merge([$field => null]);
+            }
+        }
     }
 
     /**
@@ -26,7 +36,7 @@ class UpdateTestRequest extends FormRequest
                 'required',
                 'string',
                 'max:50',
-                \Illuminate\Validation\Rule::unique('tests')->ignore($this->route('test')),
+                LabUnique::rule('tests', 'test_code', LabUnique::ignoreId($this->route('test'))),
             ],
             'test_name' => 'required|string|max:255',
             'category_id' => 'required|exists:test_categories,id',
@@ -40,8 +50,12 @@ class UpdateTestRequest extends FormRequest
             'reference_range_female' => 'nullable|string',
             'reference_range_adult' => 'nullable|string',
             'reference_range_child' => 'nullable|string',
+            'critical_low' => 'nullable|numeric',
+            'critical_high' => 'nullable|numeric',
+            'critical_note' => 'nullable|string|max:500',
             'units' => 'nullable|string',
             'department' => 'nullable|string|max:255',
+            'service_type' => 'nullable|in:lab,imaging,ecg',
             'is_active' => 'required|boolean',
             'is_group' => 'nullable|boolean',
             'has_subtests' => 'nullable|boolean',

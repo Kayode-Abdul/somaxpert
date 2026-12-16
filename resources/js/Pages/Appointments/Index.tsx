@@ -35,21 +35,41 @@ interface Test {
     id: number;
     test_name: string;
     test_code: string;
+    service_type?: string | null;
+    department?: string | null;
+}
+
+interface Resource {
+    id: number;
+    name: string;
+    resource_type: string;
+    modality: string | null;
+    location: string | null;
 }
 
 interface Appointment {
     id: number;
     patient_id: number;
     test_id: number | null;
+    resource_id?: number | null;
     appointment_type: string;
     doctor_name: string | null;
     department: string | null;
     scheduled_at: string;
     duration: number;
-    status: 'scheduled' | 'confirmed' | 'completed' | 'cancelled' | 'no-show';
+    status: 'scheduled' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled' | 'no-show';
     notes: string | null;
+    order_number?: string | null;
+    checked_in_at?: string | null;
     patient: Patient;
     test: Test | null;
+    resource?: Resource | null;
+}
+
+interface BoardColumn {
+    key: string;
+    resource: Resource | null;
+    appointments: Appointment[];
 }
 
 interface PaginatedAppointments {
@@ -60,13 +80,16 @@ interface PaginatedAppointments {
     total: number;
 }
 
-export default function Index({ auth, appointments, patients, tests, filters }: PageProps<{
+export default function Index({ auth, appointments, patients, tests, resources = [], board = [], board_date, filters }: PageProps<{
     appointments: PaginatedAppointments,
     patients: Patient[],
     tests: Test[],
-    filters: { search?: string, status?: string, date?: string }
+    resources?: Resource[],
+    board?: BoardColumn[],
+    board_date?: string,
+    filters: { search?: string, status?: string, date?: string, resource_id?: string }
 }>) {
-    const [viewMode, setViewMode] = useState<'list' | 'split'>('split');
+    const [viewMode, setViewMode] = useState<'list' | 'split' | 'board'>('split');
     const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
     const [showAddModal, setShowAddModal] = useState(false);
     const [showQuickPatientModal, setShowQuickPatientModal] = useState(false);
@@ -81,6 +104,7 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
         id: null as number | null,
         patient_id: '' as string | number,
         test_id: '' as string | number,
+        resource_id: '' as string | number,
         appointment_type: 'Lab Test',
         doctor_name: '',
         department: 'Laboratory',
@@ -89,6 +113,20 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
         duration: 30,
         status: 'scheduled',
         notes: '',
+    });
+
+    const selectedTest = tests.find((t) => String(t.id) === String(data.test_id));
+    const suggestedResources = resources.filter((r) => {
+        if (!selectedTest?.service_type || selectedTest.service_type === 'lab') {
+            return true;
+        }
+        if (!r.modality) return true;
+        const mod = r.modality.toUpperCase();
+        if (selectedTest.service_type === 'ecg') {
+            return mod.includes('ECG') || mod.includes('EKG');
+        }
+        // imaging: show XR/US/CT/MRI-ish rooms, or unlabelled
+        return !mod.includes('ECG') && !mod.includes('EKG');
     });
 
     const appointmentTypes = ['Lab Test', 'X-Ray', 'CT Scan', 'MRI', 'Ultrasound', 'Consultation', 'Follow-up'];
@@ -158,6 +196,7 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
             id: appointment.id,
             patient_id: appointment.patient_id,
             test_id: appointment.test_id || '',
+            resource_id: appointment.resource_id || '',
             appointment_type: appointment.appointment_type,
             doctor_name: appointment.doctor_name || '',
             department: appointment.department || 'Laboratory',
@@ -170,13 +209,26 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
         setShowAddModal(true);
     };
 
+    const handleCheckIn = (appointment: Appointment) => {
+        if (!appointment.test_id) {
+            alert('Select a service/test on this appointment before check-in.');
+            return;
+        }
+        router.post(route('appointments.check-in', appointment.id));
+    };
+
     const handleUpdateStatus = (appointment: Appointment, newStatus: string) => {
         router.patch(route('appointments.update', appointment.id), {
             status: newStatus,
             patient_id: appointment.patient_id,
+            test_id: appointment.test_id,
+            resource_id: appointment.resource_id,
             appointment_type: appointment.appointment_type,
+            doctor_name: appointment.doctor_name,
+            department: appointment.department,
             scheduled_at: appointment.scheduled_at,
             duration: appointment.duration,
+            notes: appointment.notes,
         }, {
             preserveScroll: true
         });
@@ -192,6 +244,7 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
         switch (status) {
             case 'scheduled': return 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400';
             case 'confirmed': return 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400';
+            case 'checked_in': return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400';
             case 'completed': return 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400';
             case 'cancelled': return 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400';
             case 'no-show': return 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400';
@@ -232,12 +285,21 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
                                 </button>
                                 <button
                                     onClick={() => setViewMode('list')}
-                                    className={`px-3 py-2 text-sm font-medium rounded-r-md border-l-0 border ${viewMode === 'list'
+                                    className={`px-3 py-2 text-sm font-medium border-l-0 border ${viewMode === 'list'
                                         ? 'bg-indigo-600 text-white border-indigo-600'
                                         : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
                                         }`}
                                 >
                                     List View
+                                </button>
+                                <button
+                                    onClick={() => setViewMode('board')}
+                                    className={`px-3 py-2 text-sm font-medium rounded-r-md border-l-0 border ${viewMode === 'board'
+                                        ? 'bg-indigo-600 text-white border-indigo-600'
+                                        : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-300 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
+                                        }`}
+                                >
+                                    Day Board
                                 </button>
                             </div>
                         </div>
@@ -274,13 +336,86 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
                             <TextInput
                                 type="date"
                                 className="w-40"
-                                value={filters.date}
+                                value={filters.date || board_date || ''}
                                 onChange={(e) => router.get(route('appointments.index'), { ...filters, date: e.target.value }, { preserveState: true })}
                             />
+                            <select
+                                className="border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm text-sm"
+                                value={filters.resource_id || 'all'}
+                                onChange={(e) => router.get(route('appointments.index'), { ...filters, resource_id: e.target.value }, { preserveState: true })}
+                            >
+                                <option value="all">All rooms / machines</option>
+                                <option value="unassigned">Unassigned</option>
+                                {resources.map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                        {r.name}{r.modality ? ` · ${r.modality}` : ''}
+                                    </option>
+                                ))}
+                            </select>
                         </div>
                     </div>
 
+                    {viewMode === 'board' && (
+                        <div className="bg-white dark:bg-gray-800 shadow-sm sm:rounded-lg p-4 overflow-x-auto">
+                            <div className="mb-3 text-sm text-gray-600 dark:text-gray-300">
+                                Day board · {filters.date || board_date || 'today'}
+                            </div>
+                            <div className="flex gap-4 min-w-max">
+                                {(board.length ? board : [{ key: 'empty', resource: null, appointments: [] as Appointment[] }]).map((col) => (
+                                    <div key={col.key} className="w-72 shrink-0 border border-gray-200 dark:border-gray-700 rounded-lg bg-gray-50 dark:bg-gray-900/40">
+                                        <div className="px-3 py-2 border-b border-gray-200 dark:border-gray-700">
+                                            <div className="font-semibold text-sm text-gray-900 dark:text-gray-100">
+                                                {col.resource?.name || 'Unassigned'}
+                                            </div>
+                                            <div className="text-[11px] text-gray-500 uppercase tracking-wide">
+                                                {col.resource
+                                                    ? `${col.resource.resource_type}${col.resource.modality ? ` · ${col.resource.modality}` : ''}`
+                                                    : 'No room/machine'}
+                                            </div>
+                                        </div>
+                                        <div className="p-2 space-y-2 max-h-[28rem] overflow-y-auto">
+                                            {col.appointments.map((appointment) => (
+                                                <button
+                                                    key={appointment.id}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setSelectedAppointment(appointment);
+                                                        setViewMode('split');
+                                                    }}
+                                                    className="w-full text-left p-3 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:border-indigo-400"
+                                                >
+                                                    <div className="text-xs font-mono text-indigo-600">
+                                                        {new Date(appointment.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                        <span className="text-gray-400"> · {appointment.duration}m</span>
+                                                    </div>
+                                                    <div className="font-medium text-sm text-gray-900 dark:text-gray-100">
+                                                        {appointment.patient.first_name} {appointment.patient.last_name}
+                                                    </div>
+                                                    <div className="text-xs text-gray-500 truncate">
+                                                        {appointment.test?.test_name || appointment.appointment_type}
+                                                    </div>
+                                                    <span className={`mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${getStatusColor(appointment.status)}`}>
+                                                        {appointment.status}
+                                                    </span>
+                                                </button>
+                                            ))}
+                                            {col.appointments.length === 0 && (
+                                                <p className="text-xs text-gray-400 italic px-1 py-4 text-center">No bookings</p>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                            {resources.length === 0 && (
+                                <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">
+                                    Add rooms/machines under Lab Settings → Rooms / Machines to schedule by resource.
+                                </p>
+                            )}
+                        </div>
+                    )}
+
                     {/* Main Content */}
+                    {viewMode !== 'board' && (
                     <div className={viewMode === 'split' ? "grid grid-cols-1 lg:grid-cols-3 gap-6" : "space-y-4"}>
                         <div className={viewMode === 'split' ? "lg:col-span-2" : ""}>
                             <div className="bg-white dark:bg-gray-800 overflow-hidden shadow-sm sm:rounded-lg p-6">
@@ -322,6 +457,10 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
                                                                 <div className="flex items-center">
                                                                     <Clock className="h-3 w-3 mr-1" />
                                                                     {new Date(appointment.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                                </div>
+                                                                <div className="flex items-center">
+                                                                    <MapPin className="h-3 w-3 mr-1" />
+                                                                    {appointment.resource?.name || 'No room'}
                                                                 </div>
                                                                 <div className="flex items-center">
                                                                     <User className="h-3 w-3 mr-1" />
@@ -393,6 +532,14 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
                                                     </div>
                                                 </div>
                                                 <div>
+                                                    <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Room / Machine</label>
+                                                    <p className="text-sm font-medium text-gray-800 dark:text-gray-200">
+                                                        {selectedAppointment.resource
+                                                            ? `${selectedAppointment.resource.name}${selectedAppointment.resource.modality ? ` · ${selectedAppointment.resource.modality}` : ''}`
+                                                            : 'Unassigned'}
+                                                    </p>
+                                                </div>
+                                                <div>
                                                     <label className="text-[10px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Scheduled Time</label>
                                                     <div className="flex items-center text-sm font-medium text-gray-800 dark:text-gray-200">
                                                         <Calendar className="h-4 w-4 mr-2 text-indigo-500" />
@@ -411,10 +558,21 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
                                             </div>
 
                                             <div className="pt-6 border-t dark:border-gray-700 space-y-3">
+                                                {selectedAppointment.order_number && (
+                                                    <div className="text-xs text-center text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-900/20 rounded p-2">
+                                                        Checked in · Order {selectedAppointment.order_number}
+                                                    </div>
+                                                )}
                                                 {selectedAppointment.status === 'scheduled' && (
                                                     <PrimaryButton className="w-full justify-center" onClick={() => handleUpdateStatus(selectedAppointment, 'confirmed')}>
                                                         <CheckCircle className="mr-2 h-4 w-4" />
                                                         Confirm Appointment
+                                                    </PrimaryButton>
+                                                )}
+                                                {['scheduled', 'confirmed'].includes(selectedAppointment.status) && !selectedAppointment.order_number && (
+                                                    <PrimaryButton className="w-full justify-center bg-emerald-600 hover:bg-emerald-700" onClick={() => handleCheckIn(selectedAppointment)}>
+                                                        <CheckCircle className="mr-2 h-4 w-4" />
+                                                        Check in (create order)
                                                     </PrimaryButton>
                                                 )}
                                                 {selectedAppointment.status === 'confirmed' && (
@@ -438,6 +596,7 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
                             </div>
                         )}
                     </div>
+                    )}
                 </div>
             </div>
 
@@ -499,12 +658,31 @@ export default function Index({ auth, appointments, patients, tests, filters }: 
                                         <option value="">Select Service (Optional)</option>
                                         {tests.map(test => (
                                             <option key={test.id} value={test.id}>
-                                                {test.test_name} ({test.test_code})
+                                                {test.test_name} ({test.test_code}){test.service_type ? ` · ${test.service_type}` : ''}
                                             </option>
                                         ))}
                                     </select>
                                     <InputError message={errors.test_id} className="mt-2" />
                                 </div>
+                            </div>
+
+                            <div>
+                                <InputLabel htmlFor="resource_id" value="Room / Machine" />
+                                <select
+                                    id="resource_id"
+                                    className="mt-1 block w-full border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 focus:border-indigo-500 dark:focus:border-indigo-600 focus:ring-indigo-500 dark:focus:ring-indigo-600 rounded-md shadow-sm"
+                                    value={data.resource_id}
+                                    onChange={(e) => setData('resource_id', e.target.value)}
+                                >
+                                    <option value="">Unassigned</option>
+                                    {suggestedResources.map((r) => (
+                                        <option key={r.id} value={r.id}>
+                                            {r.name} ({r.resource_type}{r.modality ? ` · ${r.modality}` : ''}{r.location ? ` · ${r.location}` : ''})
+                                        </option>
+                                    ))}
+                                </select>
+                                <p className="mt-1 text-[11px] text-gray-500">Overlapping bookings on the same resource are blocked.</p>
+                                <InputError message={errors.resource_id} className="mt-2" />
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

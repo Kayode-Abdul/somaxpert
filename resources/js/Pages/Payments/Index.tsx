@@ -24,6 +24,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import { formatDate } from '@/Utils/dateUtils';
+import { hasPermission } from '@/Utils/permissions';
 
 interface Payment {
     id: number; // Might be undefined since it's grouped, use payment_id as key
@@ -39,6 +40,7 @@ interface Payment {
     order_total_billed?: number;
     order_total_paid?: number;
     order_balance?: number;
+    order_payment_status?: 'paid' | 'partial' | 'pending' | string;
     patient?: {
         first_name: string;
         last_name: string;
@@ -78,6 +80,7 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
     const [startDate, setStartDate] = useState(filters.start_date || '');
     const [endDate, setEndDate] = useState(filters.end_date || '');
     const [showingDetails, setShowingDetails] = useState<Payment | null>(null);
+    const canViewSensitiveData = hasPermission(auth.user, 'accounting.view_sensitive');
 
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault();
@@ -97,6 +100,42 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
         }).format(amount);
     };
 
+    const resolvePaymentStatus = (payment: Payment): 'paid' | 'partial' | 'pending' => {
+        const status = String(payment.order_payment_status || '').toLowerCase();
+        if (status === 'paid' || status === 'partial' || status === 'pending') {
+            return status;
+        }
+        const balance = Number(payment.order_balance ?? 0);
+        const billed = Number(payment.order_total_billed ?? 0);
+        const paid = Number(payment.order_total_paid ?? payment.amount_paid ?? 0);
+        if (balance <= 0.009 && billed > 0) return 'paid';
+        if (paid > 0) return 'partial';
+        return 'pending';
+    };
+
+    const statusBadge = (payment: Payment) => {
+        const status = resolvePaymentStatus(payment);
+        if (status === 'paid') {
+            return {
+                label: 'Paid',
+                className: 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
+                Icon: CheckCircle,
+            };
+        }
+        if (status === 'partial') {
+            return {
+                label: 'Partial',
+                className: 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200',
+                Icon: Clock,
+            };
+        }
+        return {
+            label: 'Pending',
+            className: 'border border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300',
+            Icon: XCircle,
+        };
+    };
+
     return (
         <AuthenticatedLayout
             header={<h2 className="font-semibold text-xl text-gray-800 dark:text-gray-200 leading-tight">Billing & Payments</h2>}
@@ -105,8 +144,9 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
 
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 space-y-6">
-                    {/* Summary Cards */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    {/* Summary Cards — only for View Sensitive Financial Data */}
+                    {canViewSensitiveData && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                             <div className="bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
                                 <div className="flex items-center justify-between mb-2">
                                     <DollarSign className="h-5 w-5 text-green-500" />
@@ -144,6 +184,7 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                 </div>
                             </div>
                         </div>
+                    )}
 
                     <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white dark:bg-gray-800 p-6 rounded-xl shadow-sm border dark:border-gray-700">
                         <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-4 w-full">
@@ -183,13 +224,18 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                     <th className="px-6 py-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-wider">Patient</th>
                                     <th className="px-6 py-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-wider">Amount Paid</th>
                                     <th className="px-6 py-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-wider">Method</th>
-                                    <th className="px-6 py-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-wider">Status After</th>
                                     <th className="px-6 py-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-wider">Date</th>
                                     <th className="px-6 py-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-wider">Actions</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                                {payments.data.map((payment, idx) => (
+                                {payments.data.map((payment, idx) => {
+                                    const badge = statusBadge(payment);
+                                    const StatusIcon = badge.Icon;
+                                    const balance = Number(payment.order_balance ?? 0);
+                                    const hasBalance = balance > 0.009;
+
+                                    return (
                                     <tr key={payment.payment_id || idx} className="hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors group">
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <div className="font-mono text-sm font-bold text-brand-500 dark:text-brand-400">
@@ -206,22 +252,26 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                             </div>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-sm">
-                                            <div className="font-black text-green-600">
-                                                {formatCurrency(payment.amount_paid)}
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="font-black text-slate-900 dark:text-slate-100">
+                                                    {formatCurrency(Number(payment.amount_paid))}
+                                                </span>
+                                                <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${badge.className}`}>
+                                                    <StatusIcon className="h-3 w-3" />
+                                                    {badge.label}
+                                                </span>
+                                            </div>
+                                            <div className={`mt-1 text-[11px] font-semibold ${hasBalance ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                                                Bal: {formatCurrency(balance)}
                                             </div>
                                             {payment.order_total_billed !== undefined && (
-                                                <div className="text-[11px] text-gray-500 mt-0.5 flex flex-wrap items-center gap-1">
-                                                    <span>Billed: <strong className="text-gray-700 dark:text-gray-300">{formatCurrency(payment.order_total_billed)}</strong></span>
+                                                <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                                                    <span>Billed {formatCurrency(Number(payment.order_total_billed))}</span>
                                                     {Number(payment.order_total_discount) > 0 && (
-                                                        <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
-                                                            -{formatCurrency(Number(payment.order_total_discount))}
+                                                        <span className="rounded px-1 py-0.5 font-semibold bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                                                            −{formatCurrency(Number(payment.order_total_discount))}
                                                         </span>
                                                     )}
-                                                </div>
-                                            )}
-                                            {Number(payment.order_balance) > 0 && (
-                                                <div className="text-[10px] text-red-500 font-bold">
-                                                    Bal: {formatCurrency(Number(payment.order_balance))}
                                                 </div>
                                             )}
                                         </td>
@@ -229,11 +279,6 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                             <span className="flex items-center text-xs text-gray-600 dark:text-gray-400">
                                                 {payment.payment_method === 'Cash' ? <DollarSign className="h-3 w-3 mr-1" /> : <CreditCard className="h-3 w-3 mr-1" />}
                                                 {payment.payment_method}
-                                            </span>
-                                        </td>
-                                        <td className="px-6 py-4 whitespace-nowrap">
-                                            <span className={`px-2 py-1 rounded-full text-[10px] font-bold uppercase bg-gray-100 text-gray-800`}>
-                                                Batch Pymt
                                             </span>
                                         </td>
                                         <td className="px-6 py-4 whitespace-nowrap text-xs text-gray-500">
@@ -256,7 +301,8 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                             </div>
                                         </td>
                                     </tr>
-                                ))}
+                                    );
+                                })}
                             </tbody>
                         </table>
                         {payments.data.length === 0 && (
@@ -291,12 +337,19 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
             <Modal show={showingDetails !== null} onClose={() => setShowingDetails(null)}>
                 <style>
                     {`
+                    @page {
+                        size: 80mm auto;
+                        margin: 0;
+                    }
+                    @page {
+                        @top-left { content: none; }
+                        @top-center { content: none; }
+                        @top-right { content: none; }
+                        @bottom-left { content: none; }
+                        @bottom-center { content: none; }
+                        @bottom-right { content: none; }
+                    }
                     @media print {
-                        @page {
-                            margin: 0;
-                            size: 80mm auto;
-                        }
-                        
                         /* Hide the main app background */
                         #app {
                             display: none !important;
@@ -416,10 +469,20 @@ export default function Index({ auth, payments, stats, filters }: PageProps<{
                                     <span className="text-sm font-black text-green-800 dark:text-green-300 uppercase print:text-black print:text-[14px]">Amount Paid:</span>
                                     <span className="text-xl font-black text-green-600 print:text-black print:text-base">{showingDetails && formatCurrency(Number(showingDetails.amount_paid))}</span>
                                 </div>
-                                {Number(showingDetails?.order_balance) > 0 && (
-                                    <div className="flex justify-between items-center bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-100 dark:border-red-800 print:bg-transparent print:border-none print:p-0">
-                                        <span className="text-xs font-bold text-red-700 dark:text-red-400 uppercase print:text-black">Remaining Balance:</span>
-                                        <span className="text-sm font-black text-red-600 print:text-black">{formatCurrency(Number(showingDetails?.order_balance))}</span>
+                                {showingDetails && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900/40 print:bg-transparent print:border-none print:p-0">
+                                        <div>
+                                            <div className={`text-[11px] font-semibold print:text-black ${
+                                                Number(showingDetails.order_balance ?? 0) > 0.009
+                                                    ? 'text-rose-600 dark:text-rose-400'
+                                                    : 'text-slate-600 dark:text-slate-300'
+                                            }`}>
+                                                Bal: {formatCurrency(Number(showingDetails.order_balance ?? 0))}
+                                            </div>
+                                        </div>
+                                        <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide print:border print:border-black ${statusBadge(showingDetails).className}`}>
+                                            {statusBadge(showingDetails).label}
+                                        </span>
                                     </div>
                                 )}
                             </div>

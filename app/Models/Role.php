@@ -2,15 +2,17 @@
 
 namespace App\Models;
 
+use App\Traits\Auditable;
+use App\Traits\HasLab;
+use App\Traits\Syncable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-
-use App\Traits\Auditable;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Role extends Model
 {
-    use HasFactory, Auditable;
+    use HasFactory, Auditable, HasLab, Syncable, SoftDeletes;
 
     protected $fillable = [
         'lab_id',
@@ -24,6 +26,6 @@ class Role extends Model
 
     public function lab(): BelongsTo
     {
-        return $this->belongsTo(Laboratory::class, 'lab_id');
+        return $this->belongsTo(Lab::class, 'lab_id');
     }
 }

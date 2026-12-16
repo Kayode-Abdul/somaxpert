@@ -6,7 +6,16 @@
     <title>Invoice - {{ $orderNumber }}</title>
     <style>
         @page {
+            size: A4 portrait;
             margin: 0;
+        }
+        @page {
+            @top-left { content: none; }
+            @top-center { content: none; }
+            @top-right { content: none; }
+            @bottom-left { content: none; }
+            @bottom-center { content: none; }
+            @bottom-right { content: none; }
         }
 
         body {
@@ -212,7 +221,7 @@
         <a class="btn-back" href="{{ route('test-orders.show-batch', $orderNumber) }}">
             ← Back
         </a>
-        <button class="btn-print" onclick="window.print()">
+        <button class="btn-print" onclick="window.somaDesktop?.printWithoutHeaders ? window.somaDesktop.printWithoutHeaders() : window.print()">
             🖨️ Print Invoice
         </button>
         <a class="btn-download" href="{{ route('test-orders.invoice', $orderNumber) }}">
@@ -263,6 +272,9 @@
                     <td>{{ $index + 1 }}</td>
                     <td>
                         {{ $order->test->test_name }}
+                        @if($order->package)
+                            <span style="font-size: 10px; color: #4f46e5; margin-left: 5px;">[{{ $order->package->name }}]</span>
+                        @endif
                         @if(($order->discount ?? 0) > 0)
                             <span style="font-size: 10px; color: #16a34a; margin-left: 5px;">(Discount: -{{ $lab->currency ?? '₦' }}{{ number_format($order->discount, 2) }})</span>
                         @endif

@@ -15,7 +15,9 @@ class RoleController extends Controller
      */
     public function index()
     {
-        $this->authorize('lab.settings');
+        if (!auth()->user()->can('lab.settings') && !auth()->user()->can('staff.manage')) {
+            abort(403, 'Unauthorized.');
+        }
 
         $roles = Role::where('lab_id', auth()->user()->lab_id)
             ->latest()
@@ -31,7 +33,9 @@ class RoleController extends Controller
      */
     public function create()
     {
-        $this->authorize('lab.settings');
+        if (!auth()->user()->can('lab.settings') && !auth()->user()->can('staff.manage')) {
+            abort(403, 'Unauthorized.');
+        }
 
         return Inertia::render('Roles/Create');
     }
@@ -41,7 +45,9 @@ class RoleController extends Controller
      */
     public function store(Request $request)
     {
-        $this->authorize('lab.settings');
+        if (!auth()->user()->can('lab.settings') && !auth()->user()->can('staff.manage')) {
+            abort(403, 'Unauthorized.');
+        }
 
         $validated = $request->validate([
             'name' => [
@@ -74,7 +80,9 @@ class RoleController extends Controller
      */
     public function edit(Role $role)
     {
-        $this->authorize('lab.settings');
+        if (!auth()->user()->can('lab.settings') && !auth()->user()->can('staff.manage')) {
+            abort(403, 'Unauthorized.');
+        }
 
         // Ensure role belongs to current lab (Super Admin bypass)
         if (!auth()->user()->is_super_admin && $role->lab_id !== auth()->user()->lab_id) {
@@ -91,7 +99,9 @@ class RoleController extends Controller
      */
     public function update(Request $request, Role $role)
     {
-        $this->authorize('lab.settings');
+        if (!auth()->user()->can('lab.settings') && !auth()->user()->can('staff.manage')) {
+            abort(403, 'Unauthorized.');
+        }
 
         if (!auth()->user()->is_super_admin && $role->lab_id !== auth()->user()->lab_id) {
             abort(403);
@@ -123,7 +133,9 @@ class RoleController extends Controller
      */
     public function destroy(Role $role)
     {
-        $this->authorize('lab.settings');
+        if (!auth()->user()->can('lab.settings') && !auth()->user()->can('staff.manage')) {
+            abort(403, 'Unauthorized.');
+        }
 
         if (!auth()->user()->is_super_admin && $role->lab_id !== auth()->user()->lab_id) {
             abort(403);

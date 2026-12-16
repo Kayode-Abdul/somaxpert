@@ -1,7 +1,8 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, useForm, router, Link } from '@inertiajs/react';
+import { Head, useForm, router, Link, usePage } from '@inertiajs/react';
 import Pagination from '@/Components/Pagination';
 import { PageProps } from '@/types';
+import { hasPermission as userHasPermission } from '@/Utils/permissions';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
@@ -106,6 +107,8 @@ export default function Index({
     hospitals = [] 
 }: Props) {
     const currency = auth?.user?.lab?.currency || '₦';
+    const { is_native } = usePage<PageProps>().props;
+    const isDesktopApp = Boolean(is_native) || Boolean(typeof window !== 'undefined' && window.somaDesktop);
 
     const [startDate, setStartDate] = useState(filters?.start_date || '');
     const [endDate, setEndDate] = useState(filters?.end_date || '');
@@ -114,10 +117,12 @@ export default function Index({
     const [expenseStartDate, setExpenseStartDate] = useState(filters?.expense_start_date || filters?.start_date || '');
     const [expenseEndDate, setExpenseEndDate] = useState(filters?.expense_end_date || filters?.end_date || '');
     const [isAddingExpense, setIsAddingExpense] = useState(false);
-    const canViewSensitiveData = auth.user.role === 'admin' || auth.user.is_super_admin || (auth.user as any).permissions?.includes('accounting.view_sensitive');
+    const canViewSensitiveData = userHasPermission(auth.user, 'accounting.view_sensitive');
     const [revealStats, setRevealStats] = useState(canViewSensitiveData);
     const [selectedSource, setSelectedSource] = useState<IncomeSource | null>(null);
     const [sourcePatients, setSourcePatients] = useState<any[]>([]);
+    /** Must match the ledger query mode sent to PDF/WhatsApp (fetch_all vs payment-period). */
+    const [sourceFetchAll, setSourceFetchAll] = useState(false);
     const [loadingPatients, setLoadingPatients] = useState(false);
     const [partPaymentAmount, setPartPaymentAmount] = useState('');
     const [paymentMethod, setPaymentMethod] = useState('Cash');
@@ -131,6 +136,7 @@ export default function Index({
     const [individualPaymentAmount, setIndividualPaymentAmount] = useState('');
 
     const [editingExpenseId, setEditingExpenseId] = useState<number | null>(null);
+    const [sharingSource, setSharingSource] = useState(false);
 
     const [isRenamingCategoryModalOpen, setIsRenamingCategoryModalOpen] = useState(false);
     const { data: renameData, setData: setRenameData, post: postRename, processing: renaming, errors: renameErrors, reset: resetRename } = useForm({
@@ -144,7 +150,195 @@ export default function Index({
         }
     }, [expenseCategoriesProps]);
 
-    const canManageFinance = auth.user.is_super_admin || (auth.user as any).permissions?.includes('billing.manage');
+    const canManageFinance = userHasPermission(auth.user, 'billing.manage');
+    const canManageExpenses = userHasPermission(auth.user, 'expenses.manage');
+
+    /**
+     * Create/overwrite a public zip of the source PDF, then open WhatsApp with the download link.
+     */
+    const sourceShareParams = () => {
+        if (!selectedSource) return new URLSearchParams();
+        const params = new URLSearchParams({
+            source_type: selectedSource.source_type,
+            source_name: selectedSource.source_name,
+            start_date: startDate,
+            end_date: endDate,
+            payment_status: paymentStatus,
+        });
+        if (sourceFetchAll) {
+            params.set('fetch_all', '1');
+        }
+        return params;
+    };
+
+    const handleWhatsAppShare = async () => {
+        if (!selectedSource || sharingSource) return;
+        if (isDesktopApp) {
+            window.alert('WhatsApp share needs the cloud app URL. On desktop, use PDF download and attach the file in WhatsApp.');
+            return;
+        }
+
+        setSharingSource(true);
+        const labName = auth.user?.lab?.name || 'Global Diagnostics';
+
+        try {
+            const params = sourceShareParams();
+            const response = await fetch(route('accounting.share-zip') + `?${params.toString()}`);
+            const data = await response.json();
+            if (!response.ok || !data?.url) {
+                throw new Error(data?.error || 'Zip URL missing');
+            }
+
+            const fileName = data.file_name || 'source_analysis.zip';
+            const message =
+                `🏥 *${data.lab_name || labName}*\n` +
+                `*Financial Summary*\n\n` +
+                `📎 File: ${fileName}\n` +
+                `⬇️ Download report:\n${data.url}\n\n` +
+                `_Sent from ${data.lab_name || labName}_`;
+
+            window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
+        } catch (e) {
+            console.error('Failed to prepare WhatsApp zip:', e);
+            window.alert('Could not prepare the report file for WhatsApp. Please try PDF instead.');
+        } finally {
+            setSharingSource(false);
+        }
+    };
+
+    /**
+     * Print source ledger in a dedicated window built from data
+     * (avoids blank pages from modal clone + noopener popup quirks).
+     */
+    const printSourceLedger = () => {
+        if (!selectedSource) return;
+
+        const escapeHtml = (value: string) =>
+            String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+
+        const money = (n: number) =>
+            `${currency}${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+        const rows = (sourcePatients || []).map((p: any) => {
+            const gross = Number(p.price || 0);
+            const disc = Number(p.discount || 0);
+            const net = Math.max(0, gross - disc);
+            return `<tr>
+              <td>${escapeHtml(formatDate(p.ordered_at))}</td>
+              <td>${escapeHtml(String(p.order_number || ''))}</td>
+              <td>${escapeHtml(`${p.patient?.first_name || ''} ${p.patient?.last_name || ''}`.trim())}</td>
+              <td>${escapeHtml(String(p.test?.test_name || 'N/A'))}</td>
+              <td class="text-right">${money(gross)}</td>
+              <td class="text-right">${disc > 0 ? `-${money(disc)}` : '-'}</td>
+              <td class="text-right">${money(net)}</td>
+            </tr>`;
+        }).join('');
+
+        const totalGross = (sourcePatients || []).reduce(
+            (acc, curr) => acc + Number(curr.price || 0),
+            0,
+        );
+        const totalDiscount = (sourcePatients || []).reduce(
+            (acc, curr) => acc + Number(curr.discount || 0),
+            0,
+        );
+        const totalNet = Math.max(0, totalGross - totalDiscount);
+        const totalOutstanding = (sourcePatients || []).reduce((acc, curr) => {
+            const net = Math.max(0, Number(curr.price || 0) - Number(curr.discount || 0));
+            return acc + Math.max(0, net - Number(curr.amount_paid || 0));
+        }, 0);
+        const periodReceived = (sourcePatients || []).reduce(
+            (acc, curr) => acc + Number(curr.period_payments || 0),
+            0,
+        );
+
+        const sourceName = escapeHtml(selectedSource.source_name || 'Source');
+        const sourceType = escapeHtml(selectedSource.source_type || '');
+        const labName = escapeHtml(auth.user.lab?.name || 'Laboratory');
+        const periodLabel = `${escapeHtml(formatDate(startDate))} to ${escapeHtml(formatDate(endDate))}`;
+
+        // Do not use noopener — it returns null / blocks document.write in some browsers.
+        const win = window.open('', '_blank', 'width=1100,height=800');
+        if (!win) {
+            window.alert('Please allow pop-ups to print this ledger.');
+            return;
+        }
+
+        win.document.open();
+        win.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${sourceName} — Source Ledger</title>
+  <style>
+    @page { size: A4 landscape; margin: 0; }
+    @page {
+      @top-left { content: none; }
+      @top-center { content: none; }
+      @top-right { content: none; }
+      @bottom-left { content: none; }
+      @bottom-center { content: none; }
+      @bottom-right { content: none; }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 10mm;
+      font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+      color: #111; background: #fff; font-size: 11px;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    h1 { font-size: 16px; margin: 0 0 4px; }
+    .meta { color: #555; margin-bottom: 12px; font-size: 11px; }
+    table { width: 100%; border-collapse: collapse; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; }
+    th, td { border: 1px solid #d1d5db; padding: 5px 6px; vertical-align: top; }
+    th { background: #f3f4f6; text-transform: uppercase; font-size: 9px; letter-spacing: .03em; text-align: left; }
+    td.text-right, th.text-right { text-align: right; }
+    .totals { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr; gap: 8px; }
+    .totals div { border: 1px solid #d1d5db; padding: 8px; }
+    .totals strong { display: block; font-size: 10px; text-transform: uppercase; color: #555; }
+    .totals span { font-size: 14px; font-weight: 700; }
+    .totals .discount span { color: #059669; }
+  </style>
+</head>
+<body>
+  <h1>${sourceName}</h1>
+  <div class="meta">${sourceType} source ledger · ${periodLabel} · ${labName}</div>
+  <table>
+    <thead>
+      <tr>
+        <th>Date</th><th>Lab No</th><th>Name</th><th>Investigations</th>
+        <th class="text-right">Gross</th><th class="text-right">Discount</th><th class="text-right">Net Billed</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rows || '<tr><td colspan="7" style="text-align:center;padding:16px;">No records found.</td></tr>'}
+    </tbody>
+  </table>
+  <div class="totals">
+    <div><strong>Total gross</strong><span>${money(totalGross)}</span></div>
+    <div class="discount"><strong>Total discount</strong><span>-${money(totalDiscount)}</span></div>
+    <div><strong>Total net billed</strong><span>${money(totalNet)}</span></div>
+    <div><strong>Period received</strong><span>${money(periodReceived)}</span></div>
+    <div><strong>Outstanding balance</strong><span>${money(totalOutstanding)}</span></div>
+  </div>
+</body>
+</html>`);
+        win.document.close();
+        win.focus();
+        setTimeout(() => {
+            try {
+                win.print();
+            } catch (e) {
+                console.error('Print failed', e);
+            }
+        }, 300);
+    };
 
     const formatAmount = (amount: number | string | null | undefined) => {
         if (!revealStats) {
@@ -215,7 +409,18 @@ export default function Index({
     const fetchSourcePatients = (source: IncomeSource, fetchAll: boolean = false) => {
         setLoadingPatients(true);
         setSourcePatients([]);
-        fetch(route('accounting.source-patients') + `?source_type=${source.source_type}&source_name=${encodeURIComponent(source.source_name)}&start_date=${startDate}&end_date=${endDate}${fetchAll ? '&fetch_all=1' : ''}`)
+        setSourceFetchAll(fetchAll);
+        const params = new URLSearchParams({
+            source_type: source.source_type,
+            source_name: source.source_name,
+            start_date: startDate,
+            end_date: endDate,
+            payment_status: paymentStatus,
+        });
+        if (fetchAll) {
+            params.set('fetch_all', '1');
+        }
+        fetch(route('accounting.source-patients') + `?${params.toString()}`)
             .then(res => res.json())
             .then(data => {
                 setSourcePatients(data);
@@ -230,7 +435,10 @@ export default function Index({
     const handleBatchPay = (isFullPayment = false) => {
         if (!selectedSource) return;
 
-        const outstandingBalance = sourcePatients.reduce((acc, curr) => acc + (Number(curr.price || 0) - Number(curr.discount || 0) - Number(curr.amount_paid || 0)), 0);
+        const outstandingBalance = sourcePatients.reduce((acc, curr) => {
+            const net = Math.max(0, Number(curr.price || 0) - Number(curr.discount || 0));
+            return acc + Math.max(0, net - Number(curr.amount_paid || 0));
+        }, 0);
         const amountToPay = isFullPayment ? outstandingBalance : partPaymentAmount;
 
         if (!amountToPay || amountToPay <= 0) {
@@ -426,7 +634,7 @@ export default function Index({
                                 )}
                             </form>
 
-                            {canManageFinance && (
+                            {canManageExpenses && (
                                 <div className="flex items-center gap-2">
                                     <SecondaryButton onClick={openRenameModal} className="h-9 hidden md:flex items-center">
                                         <Edit className="h-4 w-4 mr-2 text-indigo-500" /> Rename Category
@@ -466,7 +674,7 @@ export default function Index({
 
                                 <div className="bg-amber-50 dark:bg-amber-900/20 p-6 rounded-xl border border-amber-100 dark:border-amber-800">
                                     <div className="flex items-center justify-between mb-2">
-                                        <span className="text-amber-600 dark:text-amber-400 text-sm font-bold uppercase tracking-wider">Net Profit</span>
+                                        <span className="text-amber-600 dark:text-amber-400 text-sm font-bold uppercase tracking-wider">Balance</span>
                                         <Wallet className="h-8 w-8 text-amber-500" />
                                     </div>
                                     <div className="text-3xl font-black text-amber-700 dark:text-amber-300">
@@ -715,37 +923,22 @@ export default function Index({
                                         <h2 className="text-xl font-bold dark:text-gray-100">
                                             {selectedSource?.source_name}
                                         </h2>
-                                        <p className="text-sm text-gray-500">{selectedSource?.source_type} Source Analysis</p>
+                                        <p className="text-sm text-gray-500">{selectedSource?.source_type} Invoice</p>
                                     </div>
                                     <div className="flex flex-wrap items-center gap-2 print:hidden">
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const totalBilled = sourcePatients.reduce((acc, curr) => acc + (curr.price - curr.discount), 0);
-                                                const totalReceived = sourcePatients.reduce((acc, curr) => acc + Number(curr.period_payments || 0), 0);
-                                                const totalOutstanding = sourcePatients.reduce((acc, curr) => acc + (curr.price - curr.discount - curr.amount_paid), 0);
-
-                                                const message = `*Financial Summary for ${selectedSource?.source_name}*\n` +
-                                                    `Period: ${formatDate(startDate)} to ${formatDate(endDate)}\n\n` +
-                                                    `Total Billed: ${currency}${totalBilled.toLocaleString()}\n` +
-                                                    `Received in Period: ${currency}${totalReceived.toLocaleString()}\n` +
-                                                    `Total Outstanding: ${currency}${totalOutstanding.toLocaleString()}\n\n` +
-                                                    `Generated by ${auth.user.lab?.name || 'Global Diagnostics'}`;
-
-                                                window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank');
-                                            }}
-                                            className="flex items-center gap-1 text-green-600 hover:text-green-700 border border-green-200 px-3 py-1.5 rounded text-sm font-bold bg-green-50 dark:bg-green-900/20 dark:border-green-900/50"
-                                        >
-                                            <svg className="h-4 w-4 fill-current" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>
-                                            Share
-                                        </button>
+                                        {!isDesktopApp && (
+                                            <button
+                                                type="button"
+                                                onClick={handleWhatsAppShare}
+                                                disabled={sharingSource}
+                                                className="flex items-center gap-1 text-green-600 hover:text-green-700 border border-green-200 px-3 py-1.5 rounded text-sm font-bold bg-green-50 dark:bg-green-900/20 dark:border-green-900/50 disabled:opacity-60"
+                                            >
+                                                <svg className="h-4 w-4 fill-current" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" /></svg>
+                                                {sharingSource ? 'Preparing…' : 'WhatsApp'}
+                                            </button>
+                                        )}
                                         <a
-                                            href={route('accounting.export-pdf', {
-                                                source_type: selectedSource?.source_type,
-                                                source_name: selectedSource?.source_name,
-                                                start_date: startDate,
-                                                end_date: endDate
-                                            })}
+                                            href={route('accounting.export-pdf') + `?${sourceShareParams().toString()}`}
                                             className="flex items-center gap-1 text-rose-600 hover:text-rose-700 border border-rose-200 px-3 py-1.5 rounded text-sm font-bold bg-rose-50 dark:bg-rose-900/20 dark:border-rose-900/50"
                                         >
                                             <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
@@ -753,7 +946,7 @@ export default function Index({
                                         </a>
                                         <button
                                             type="button"
-                                            onClick={() => window.print()}
+                                            onClick={printSourceLedger}
                                             className="flex items-center gap-1 text-indigo-600 hover:text-indigo-700 border border-indigo-200 px-3 py-1.5 rounded text-sm font-bold bg-indigo-50 dark:bg-indigo-900/20 dark:border-indigo-900/50"
                                         >
                                             <Printer className="h-4 w-4" /> Print
@@ -809,7 +1002,7 @@ export default function Index({
                                     </div>
                                 </div>
 
-                                <div id="print-area" className="overflow-x-auto border rounded-lg dark:border-gray-700">
+                                <div id="print-area" className="max-h-[60vh] overflow-x-auto overflow-y-auto border rounded-lg dark:border-gray-700 print:max-h-none print:overflow-visible">
                                     <table className="w-full text-left text-sm">
                                         <thead className="bg-gray-50 dark:bg-gray-900/50">
                                             <tr className="text-[10px] font-bold text-gray-500 uppercase">
@@ -917,20 +1110,44 @@ export default function Index({
                                         </tbody>
                                         <tfoot className="bg-gray-100 dark:bg-gray-900/80 font-bold">
                                             <tr>
-                                                <td colSpan={6} className="p-3 text-right uppercase text-xs tracking-wider">Total Net Billed:</td>
-                                                <td className="p-3 text-right text-base border-t-2 border-double border-gray-400">{currency}{(sourcePatients || []).reduce((acc, curr) => acc + (Number(curr.price || 0) - Number(curr.discount || 0)), 0).toLocaleString()}
+                                                <td colSpan={4} className="p-3 text-right uppercase text-xs tracking-wider">Totals:</td>
+                                                <td className="p-3 text-right text-sm border-t-2 border-double border-gray-400">
+                                                    {currency}{(sourcePatients || []).reduce((acc, curr) => acc + Number(curr.price || 0), 0).toLocaleString()}
+                                                </td>
+                                                <td className="p-3 text-right text-sm text-emerald-600 border-t-2 border-double border-gray-400">
+                                                    -{currency}{(sourcePatients || []).reduce((acc, curr) => acc + Number(curr.discount || 0), 0).toLocaleString()}
+                                                </td>
+                                                <td className="p-3 text-right text-base border-t-2 border-double border-gray-400">
+                                                    {currency}{(sourcePatients || []).reduce((acc, curr) => acc + (Number(curr.price || 0) - Number(curr.discount || 0)), 0).toLocaleString()}
                                                 </td>
                                                 <td colSpan={3} className="print:hidden"></td>
                                             </tr>
                                         </tfoot>
                                     </table>
                                 </div>
-                                <div className="mt-4 p-4 bg-gray-50 dark:bg-gray-900 rounded-lg flex justify-between items-center border dark:border-gray-700">
+                                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div className="p-4 bg-gray-50 dark:bg-gray-900 rounded-lg flex justify-between items-center border dark:border-gray-700">
+                                        <span className="text-sm font-bold text-gray-500 uppercase">Total Gross:</span>
+                                        <span className="text-lg font-black text-gray-800 dark:text-gray-100">
+                                            {currency}{(sourcePatients || []).reduce((acc, curr) => acc + Number(curr.price || 0), 0).toLocaleString()}
+                                        </span>
+                                    </div>
+                                    <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg flex justify-between items-center border border-emerald-100 dark:border-emerald-800">
+                                        <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 uppercase">Total Discount:</span>
+                                        <span className="text-lg font-black text-emerald-600 dark:text-emerald-400">
+                                            -{currency}{(sourcePatients || []).reduce((acc, curr) => acc + Number(curr.discount || 0), 0).toLocaleString()}
+                                        </span>
+                                    </div>
+                                </div>
+                                <div className="mt-2 p-4 bg-gray-50 dark:bg-gray-900 rounded-lg flex justify-between items-center border dark:border-gray-700">
                                     <div className="flex flex-col">
                                         <span className="text-sm font-bold text-gray-500 uppercase">Total Outstanding Balance:</span>
                                         <span className="text-xs text-gray-400">(Amount yet to be paid)</span>
                                     </div>
-                                    <span className="text-2xl font-black text-red-500">{currency}{sourcePatients.reduce((acc, curr) => acc + (curr.price - curr.discount - curr.amount_paid), 0).toLocaleString()}
+                                    <span className="text-2xl font-black text-red-500">{currency}{sourcePatients.reduce((acc, curr) => {
+                                        const net = Math.max(0, Number(curr.price || 0) - Number(curr.discount || 0));
+                                        return acc + Math.max(0, net - Number(curr.amount_paid || 0));
+                                    }, 0).toLocaleString()}
                                     </span>
                                 </div>
 
@@ -1016,19 +1233,23 @@ export default function Index({
                                                 <td className="py-3 px-2 text-right font-bold text-rose-600">{currency}{Number(expense.amount).toLocaleString()}
                                                 </td>
                                                 <td className="py-3 px-2 text-right">
-                                                    <button
-                                                        onClick={() => openEditModal(expense)}
-                                                        className="text-gray-400 hover:text-indigo-600 transition-colors mr-3"
-                                                        title="Edit Expense"
-                                                    >
-                                                        <Edit className="h-4 w-4" />
-                                                    </button>
-                                                    <button
-                                                        onClick={() => deleteExpense(expense.id)}
-                                                        className="text-gray-400 hover:text-rose-600 transition-colors"
-                                                    >
-                                                        <Trash2 className="h-4 w-4" />
-                                                    </button>
+                                                    {canManageExpenses && (
+                                                        <>
+                                                            <button
+                                                                onClick={() => openEditModal(expense)}
+                                                                className="text-gray-400 hover:text-indigo-600 transition-colors mr-3"
+                                                                title="Edit Expense"
+                                                            >
+                                                                <Edit className="h-4 w-4" />
+                                                            </button>
+                                                            <button
+                                                                onClick={() => deleteExpense(expense.id)}
+                                                                className="text-gray-400 hover:text-rose-600 transition-colors"
+                                                            >
+                                                                <Trash2 className="h-4 w-4" />
+                                                            </button>
+                                                        </>
+                                                    )}
                                                 </td>
                                             </tr>
                                         )) : (

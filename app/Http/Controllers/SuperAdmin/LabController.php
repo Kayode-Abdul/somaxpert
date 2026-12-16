@@ -53,7 +53,8 @@ class LabController extends Controller
             // Admin User Validation
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:' . \App\Models\User::class,
+            // Same admin email is allowed across different laboratories.
+            'email' => 'required|string|lowercase|email|max:255',
             'password' => ['required', 'confirmed', \Illuminate\Validation\Rules\Password::defaults()],
         ]);
 
@@ -76,14 +77,16 @@ class LabController extends Controller
             'expires_at' => now()->addDays(30),
         ]);
 
-        // Create User (Admin)
+        // Lab creator is always bound to the default Admin role (all permissions).
         $user = \App\Models\User::create([
             'first_name' => $request->first_name,
             'last_name' => $request->last_name,
             'email' => $request->email,
             'password' => \Illuminate\Support\Facades\Hash::make($request->password),
-            'role' => 'admin',
+            'role' => \App\Support\LabPermissions::DEFAULT_ADMIN_ROLE,
             'lab_id' => $lab->id,
+            'permissions' => \App\Support\LabPermissions::allIds(),
+            'is_active' => true,
         ]);
 
         // Pivot if applicable/redundancy check

@@ -4,9 +4,13 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="application-name" content="somaXpert">
+    <meta name="author" content="somaXpert">
 
-    <title inertia>{{ config('app.name', 'Laravel') }}</title>
+    <title inertia>{{ config('app.name', 'somaXpert') }}</title>
     <link rel="icon" type="image/png" href="/favicon.png">
+    <link rel="apple-touch-icon" href="/app-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
 
     <!-- Fonts -->
     <!-- Offline-friendly: Using system fonts -->
@@ -27,15 +31,39 @@
         }
     </script>
     <style>
+        /* Top-level @page (never nested in @media print, no !important) suppresses browser URL/date/title headers & footers */
+        @page {
+            size: auto;
+            margin: 0;
+        }
+        @page {
+            @top-left { content: none; }
+            @top-center { content: none; }
+            @top-right { content: none; }
+            @bottom-left { content: none; }
+            @bottom-center { content: none; }
+            @bottom-right { content: none; }
+        }
         @media print {
-            @page { 
-                margin: 0 !important;
-                size: auto;
+            html, html.dark, body, html.dark body, #app, #app > div, main {
+                background: #ffffff !important;
+                background-color: #ffffff !important;
+                background-image: none !important;
+                color-scheme: light !important;
             }
-            body { 
+            html, body {
                 margin: 0 !important;
                 padding: 0 !important;
+                width: 100% !important;
+                min-width: 100% !important;
+                overflow: visible !important;
                 -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+            ::-webkit-scrollbar {
+                display: none !important;
+                width: 0 !important;
+                height: 0 !important;
             }
             .print-hidden { display: none !important; }
             header, footer, nav, aside { display: none !important; }

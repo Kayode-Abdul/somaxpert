@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Redirect;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -30,13 +31,24 @@ class ProfileController extends Controller
      */
     public function update(ProfileUpdateRequest $request): RedirectResponse
     {
-        $request->user()->fill($request->validated());
+        $user = $request->user();
+        $validated = $request->validated();
+        $emailChanging = array_key_exists('email', $validated)
+            && strcasecmp((string) $validated['email'], (string) $user->email) !== 0;
 
-        if ($request->user()->isDirty('email')) {
-            $request->user()->email_verified_at = null;
+        if ($emailChanging && !$request->session()->pull('otp_verified_update_email')) {
+            throw ValidationException::withMessages([
+                'email' => 'OTP verification is required before changing your email address.',
+            ]);
         }
 
-        $request->user()->save();
+        $user->fill($validated);
+
+        if ($user->isDirty('email')) {
+            $user->email_verified_at = null;
+        }
+
+        $user->save();
 
         return Redirect::route('profile.edit')->with('success', 'Profile updated successfully.');
     }
@@ -68,7 +80,7 @@ class ProfileController extends Controller
     public function updateLabLogo(Request $request): RedirectResponse
     {
         $request->validate([
-            'logo' => ['required', 'image', 'max:2048'], // 2MB Max
+            'logo' => \App\Support\ImageUpload::rules(true, 2048),
         ]);
 
         $user = $request->user();
@@ -78,8 +90,8 @@ class ProfileController extends Controller
             return back()->withErrors(['error' => 'No laboratory associated with this user.']);
         }
 
-        // Only allow admins or super admins to update the logo
-        if ($user->role !== 'admin' && !$user->is_super_admin) {
+        // Only allow users with lab.settings permission (admins, supervisors, or assigned staff) to update the logo
+        if (!$user->can('lab.settings')) {
             return back()->withErrors(['error' => 'Unauthorized.']);
         }
 

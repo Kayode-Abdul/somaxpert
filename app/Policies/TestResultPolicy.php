@@ -29,7 +29,13 @@ class TestResultPolicy
      */
     public function update(User $user, TestResult $testResult): bool
     {
-        return in_array($user->role, ['admin', 'pathologist', 'supervisor']) && $user->lab_id === $testResult->lab_id;
+        if ((int) $user->lab_id !== (int) $testResult->lab_id && !$user->is_super_admin) {
+            return false;
+        }
+
+        return $user->hasPermission('results.enter')
+            || $user->hasPermission('results.edit')
+            || $user->hasPermission('results.amend');
     }
 
     /**

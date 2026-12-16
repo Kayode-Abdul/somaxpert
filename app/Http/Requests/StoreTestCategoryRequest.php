@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\LabUnique;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreTestCategoryRequest extends FormRequest
@@ -22,7 +23,7 @@ class StoreTestCategoryRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => 'required|string|max:255|unique:test_categories,name',
+            'name' => ['required', 'string', 'max:255', LabUnique::rule('test_categories', 'name')],
             'description' => 'nullable|string',
         ];
     }

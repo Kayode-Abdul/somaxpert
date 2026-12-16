@@ -7,11 +7,21 @@ import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import { Transition } from '@headlessui/react';
 import { Building2, Save, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 interface HiddenSignatureDepartment {
     name: string;
     hide_when_verified: boolean;
+}
+
+interface SignatoryDepartmentRule {
+    name: string;
+    mode: 'single' | 'dual';
+}
+
+interface SignatoryRules {
+    default_mode: 'single' | 'dual';
+    departments: SignatoryDepartmentRule[];
 }
 
 interface Lab {
@@ -22,6 +32,7 @@ interface Lab {
     address: string | null;
     header_url?: string;
     footer_url?: string;
+    signature_pad_url?: string;
     sync_url: string | null;
     order_prefix: string | null;
     sample_prefix: string | null;
@@ -31,10 +42,90 @@ interface Lab {
     web_margin_top: string;
     web_margin_bottom: string;
     hidden_signature_departments?: HiddenSignatureDepartment[];
+    signatory_rules?: SignatoryRules | null;
+    qc_block_verify_on_fail?: boolean;
+    show_amended_indicator?: boolean;
 }
 
-export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; status?: string }>) {
+interface DepartmentOption {
+    id: number;
+    name: string;
+}
+
+export default function Settings({
+    auth,
+    lab,
+    departments = [],
+    status,
+}: PageProps<{ lab: Lab; departments?: DepartmentOption[]; status?: string }>) {
     const [activeTab, setActiveTab] = useState('general');
+    const headerInputRef = useRef<HTMLInputElement>(null);
+    const footerInputRef = useRef<HTMLInputElement>(null);
+    const signaturePadInputRef = useRef<HTMLInputElement>(null);
+
+    const { data, setData, post, processing, errors, recentlySuccessful, clearErrors, transform } = useForm({
+        name: lab?.name || '',
+        email: lab?.email || '',
+        phone: lab?.phone || '',
+        address: lab?.address || '',
+        currency: lab?.currency || '₦',
+        sync_url: lab?.sync_url || '',
+        order_prefix: lab?.order_prefix || '',
+        sample_prefix: lab?.sample_prefix || '',
+        pdf_margin_top: lab?.pdf_margin_top || '1.20',
+        pdf_margin_bottom: lab?.pdf_margin_bottom || '45',
+        web_margin_top: lab?.web_margin_top || '1.80',
+        web_margin_bottom: lab?.web_margin_bottom || '4.5',
+        header_image: null as File | null,
+        footer_image: null as File | null,
+        signature_pad_image: null as File | null,
+        hidden_signature_departments: lab?.hidden_signature_departments || [],
+        signatory_rules: {
+            default_mode: lab?.signatory_rules?.default_mode === 'dual' ? 'dual' : 'single',
+            departments: lab?.signatory_rules?.departments || [],
+        } as SignatoryRules,
+        qc_block_verify_on_fail: !!lab?.qc_block_verify_on_fail,
+        // Default on when unset so existing high-lab behaviour is preserved.
+        show_amended_indicator: lab?.show_amended_indicator !== false,
+    });
+
+    // Always send 1/0 so unchecked flags are not dropped on multipart/FormData posts.
+    transform((form) => ({
+        ...form,
+        qc_block_verify_on_fail: form.qc_block_verify_on_fail ? 1 : 0,
+        show_amended_indicator: form.show_amended_indicator ? 1 : 0,
+    }));
+
+    const headerPreviewUrl = useMemo(
+        () => (data.header_image ? URL.createObjectURL(data.header_image) : null),
+        [data.header_image],
+    );
+    const footerPreviewUrl = useMemo(
+        () => (data.footer_image ? URL.createObjectURL(data.footer_image) : null),
+        [data.footer_image],
+    );
+    const signaturePadPreviewUrl = useMemo(
+        () => (data.signature_pad_image ? URL.createObjectURL(data.signature_pad_image) : null),
+        [data.signature_pad_image],
+    );
+
+    useEffect(() => {
+        return () => {
+            if (headerPreviewUrl) URL.revokeObjectURL(headerPreviewUrl);
+        };
+    }, [headerPreviewUrl]);
+
+    useEffect(() => {
+        return () => {
+            if (footerPreviewUrl) URL.revokeObjectURL(footerPreviewUrl);
+        };
+    }, [footerPreviewUrl]);
+
+    useEffect(() => {
+        return () => {
+            if (signaturePadPreviewUrl) URL.revokeObjectURL(signaturePadPreviewUrl);
+        };
+    }, [signaturePadPreviewUrl]);
 
     if (!lab) {
         return (
@@ -52,30 +143,25 @@ export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; st
         );
     }
 
-    const { data, setData, post, processing, errors, recentlySuccessful } = useForm({
-        _method: 'patch',
-        name: lab.name,
-        email: lab.email || '',
-        phone: lab.phone || '',
-        address: lab.address || '',
-        currency: lab.currency || '₦',
-        sync_url: lab.sync_url || '',
-        order_prefix: lab.order_prefix || '',
-        sample_prefix: lab.sample_prefix || '',
-        pdf_margin_top: lab.pdf_margin_top || '1.20',
-        pdf_margin_bottom: lab.pdf_margin_bottom || '45',
-        web_margin_top: lab.web_margin_top || '1.80',
-        web_margin_bottom: lab.web_margin_bottom || '4.5',
-        header_image: null as File | null,
-        footer_image: null as File | null,
-        hidden_signature_departments: lab.hidden_signature_departments || [],
-    });
-
-    const submit = (e: React.FormEvent) => {
+    const submit = (e: FormEvent) => {
         e.preventDefault();
-        // Use post with _method: 'patch' for file uploads in Inertia
+        clearErrors();
+        // Plain POST + FormData (same pattern as lab logo). Avoid _method=PATCH —
+        // many live hosts return 403 Forbidden on method-override + multipart.
         post(route('lab.settings.update'), {
             forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                setData((prev) => ({
+                    ...prev,
+                    header_image: null,
+                    footer_image: null,
+                    signature_pad_image: null,
+                }));
+                if (headerInputRef.current) headerInputRef.current.value = '';
+                if (footerInputRef.current) footerInputRef.current.value = '';
+                if (signaturePadInputRef.current) signaturePadInputRef.current.value = '';
+            },
         });
     };
 
@@ -254,20 +340,33 @@ export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; st
                                                 <input
                                                     type="file"
                                                     id="header_image"
+                                                    name="header_image"
+                                                    ref={headerInputRef}
                                                     className="block w-full text-sm text-gray-500
                                                         file:mr-4 file:py-2 file:px-4
-                                                        file:rounded-full file:border-0
+                                                        file:rounded-md file:border-0
                                                         file:text-sm file:font-semibold
                                                         file:bg-indigo-50 file:text-indigo-700
                                                         hover:file:bg-indigo-100 dark:file:bg-indigo-900 dark:file:text-indigo-300"
-                                                    onChange={(e) => setData('header_image', e.target.files ? e.target.files[0] : null)}
-                                                    accept="image/*"
+                                                    onChange={(e) => setData('header_image', e.target.files?.[0] ?? null)}
+                                                    accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
                                                 />
+                                                {data.header_image && (
+                                                    <p className="mt-1 text-xs text-indigo-600 dark:text-indigo-400">
+                                                        Selected: {data.header_image.name}
+                                                    </p>
+                                                )}
                                                 <InputError message={errors.header_image} className="mt-2" />
-                                                {lab.header_url && (
+                                                {(headerPreviewUrl || lab.header_url) && (
                                                     <div className="mt-2">
-                                                        <p className="text-xs text-gray-400 mb-1">Current Header:</p>
-                                                        <img src={lab.header_url} alt="Header" className="h-16 object-contain border rounded" />
+                                                        <p className="text-xs text-gray-400 mb-1">
+                                                            {headerPreviewUrl ? 'New Header Preview:' : 'Current Header:'}
+                                                        </p>
+                                                        <img
+                                                            src={headerPreviewUrl || lab.header_url}
+                                                            alt="Header"
+                                                            className="h-16 object-contain border rounded bg-white"
+                                                        />
                                                     </div>
                                                 )}
                                             </div>
@@ -278,20 +377,33 @@ export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; st
                                                 <input
                                                     type="file"
                                                     id="footer_image"
+                                                    name="footer_image"
+                                                    ref={footerInputRef}
                                                     className="block w-full text-sm text-gray-500
                                                         file:mr-4 file:py-2 file:px-4
-                                                        file:rounded-full file:border-0
+                                                        file:rounded-md file:border-0
                                                         file:text-sm file:font-semibold
                                                         file:bg-indigo-50 file:text-indigo-700
                                                         hover:file:bg-indigo-100 dark:file:bg-indigo-900 dark:file:text-indigo-300"
-                                                    onChange={(e) => setData('footer_image', e.target.files ? e.target.files[0] : null)}
-                                                    accept="image/*"
+                                                    onChange={(e) => setData('footer_image', e.target.files?.[0] ?? null)}
+                                                    accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
                                                 />
+                                                {data.footer_image && (
+                                                    <p className="mt-1 text-xs text-indigo-600 dark:text-indigo-400">
+                                                        Selected: {data.footer_image.name}
+                                                    </p>
+                                                )}
                                                 <InputError message={errors.footer_image} className="mt-2" />
-                                                {lab.footer_url && (
+                                                {(footerPreviewUrl || lab.footer_url) && (
                                                     <div className="mt-2">
-                                                        <p className="text-xs text-gray-400 mb-1">Current Footer:</p>
-                                                        <img src={lab.footer_url} alt="Footer" className="h-16 object-contain border rounded" />
+                                                        <p className="text-xs text-gray-400 mb-1">
+                                                            {footerPreviewUrl ? 'New Footer Preview:' : 'Current Footer:'}
+                                                        </p>
+                                                        <img
+                                                            src={footerPreviewUrl || lab.footer_url}
+                                                            alt="Footer"
+                                                            className="h-16 object-contain border rounded bg-white"
+                                                        />
                                                     </div>
                                                 )}
                                             </div>
@@ -372,8 +484,7 @@ export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; st
                                         <div className="p-4 bg-indigo-50 dark:bg-indigo-900/30 rounded-lg border border-indigo-100 dark:border-indigo-800">
                                             <InputLabel htmlFor="sync_url" value="Live Server Sync URL" />
                                             <p className="text-xs text-indigo-600 dark:text-indigo-400 mb-2">
-                                                The cloud server address where your offline data is backed up.
-                                                Format: <code>https://your-domain.com/api/sync</code>
+                                                The cloud server address where your offline data is backed up. Leave blank to use the default <code>https://somaxpert.com/api/sync</code>.
                                             </p>
                                             <TextInput
                                                 id="sync_url"
@@ -381,9 +492,224 @@ export default function Settings({ auth, lab, status }: PageProps<{ lab: Lab; st
                                                 className="mt-1 block w-full"
                                                 value={data.sync_url}
                                                 onChange={(e) => setData('sync_url', e.target.value)}
-                                                placeholder="https://example.com/api/sync"
+                                                placeholder="https://somaxpert.com/api/sync"
                                             />
                                             <InputError message={errors.sync_url} className="mt-2" />
+                                        </div>
+
+                                        {/* Report Signatory Mode */}
+                                        <div className="p-4 bg-gray-50 dark:bg-gray-900/50 rounded-lg border border-gray-200 dark:border-gray-700 space-y-4">
+                                            <div>
+                                                <h3 className="text-sm font-bold text-gray-800 dark:text-gray-200 uppercase tracking-widest mb-1">Report Signatory Mode</h3>
+                                                <p className="text-xs text-gray-500">
+                                                    Single shows the verifier only (current behaviour). Dual places the staff who entered the result above the admin/pathologist who verified it.
+                                                </p>
+                                            </div>
+
+                                            <div className="flex flex-wrap gap-4">
+                                                {(['single', 'dual'] as const).map((mode) => (
+                                                    <label key={mode} className="inline-flex items-center gap-2 cursor-pointer">
+                                                        <input
+                                                            type="radio"
+                                                            name="signatory_default_mode"
+                                                            className="text-indigo-600 focus:ring-indigo-500 border-gray-300"
+                                                            checked={data.signatory_rules.default_mode === mode}
+                                                            onChange={() =>
+                                                                setData('signatory_rules', {
+                                                                    ...data.signatory_rules,
+                                                                    default_mode: mode,
+                                                                })
+                                                            }
+                                                        />
+                                                        <span className="text-sm text-gray-700 dark:text-gray-300 capitalize">
+                                                            {mode === 'single' ? 'Single signatory (default)' : 'Dual signatory (default)'}
+                                                        </span>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                            <InputError message={(errors as any)['signatory_rules.default_mode']} className="mt-1" />
+
+                                            <div className="pt-3 border-t border-gray-200 dark:border-gray-700">
+                                                <label className="inline-flex items-start gap-2 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="mt-1 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                                        checked={!!data.qc_block_verify_on_fail}
+                                                        onChange={(e) => setData('qc_block_verify_on_fail', e.target.checked)}
+                                                    />
+                                                    <span>
+                                                        <span className="block text-sm font-semibold text-gray-800 dark:text-gray-200">
+                                                            Block patient result verify when QC fails today
+                                                        </span>
+                                                        <span className="block text-xs text-gray-500">
+                                                            If enabled, verifying a test is blocked when that test has a failed IQC point for the current day.
+                                                        </span>
+                                                    </span>
+                                                </label>
+
+                                                <label className="inline-flex items-start gap-2 cursor-pointer pt-3 border-t border-gray-200 dark:border-gray-700 w-full">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="mt-1 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                                        checked={!!data.show_amended_indicator}
+                                                        onChange={(e) => setData('show_amended_indicator', e.target.checked)}
+                                                    />
+                                                    <span>
+                                                        <span className="block text-sm font-semibold text-gray-800 dark:text-gray-200">
+                                                            Require amendment reason and show “Amended” on reports
+                                                        </span>
+                                                        <span className="block text-xs text-gray-500">
+                                                            On (typical for high labs): staff must enter a reason when editing a verified/printed result, and reports show the Amended banner.
+                                                            Off (typical for low labs): the reason field is hidden and the Amended banner is not shown. History snapshots are still saved either way.
+                                                        </span>
+                                                    </span>
+                                                </label>
+                                                <InputError message={(errors as any).qc_block_verify_on_fail} className="mt-1" />
+                                                <InputError message={(errors as any).show_amended_indicator} className="mt-1" />
+                                            </div>
+
+                                            <div className="pt-2 border-t border-gray-200 dark:border-gray-700">
+                                                <InputLabel htmlFor="signature_pad_image" value="Signature Pad Background Image" />
+                                                <p className="text-xs text-gray-500 mb-2">
+                                                    Used only for dual signatory reports. Single signatory shows the signature alone (no pad). If empty, the default lined pad is used for dual.
+                                                </p>
+                                                <input
+                                                    type="file"
+                                                    id="signature_pad_image"
+                                                    name="signature_pad_image"
+                                                    ref={signaturePadInputRef}
+                                                    className="block w-full text-sm text-gray-500
+                                                        file:mr-4 file:py-2 file:px-4
+                                                        file:rounded-md file:border-0
+                                                        file:text-sm file:font-semibold
+                                                        file:bg-indigo-50 file:text-indigo-700
+                                                        hover:file:bg-indigo-100 dark:file:bg-indigo-900 dark:file:text-indigo-300"
+                                                    onChange={(e) => setData('signature_pad_image', e.target.files?.[0] ?? null)}
+                                                    accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
+                                                />
+                                                {data.signature_pad_image && (
+                                                    <p className="mt-1 text-xs text-indigo-600 dark:text-indigo-400">
+                                                        Selected: {data.signature_pad_image.name}
+                                                    </p>
+                                                )}
+                                                <InputError message={errors.signature_pad_image} className="mt-2" />
+                                                {(signaturePadPreviewUrl || lab.signature_pad_url) && (
+                                                    <div className="mt-2">
+                                                        <p className="text-xs text-gray-400 mb-1">
+                                                            {signaturePadPreviewUrl ? 'New Pad Preview:' : 'Current Pad:'}
+                                                        </p>
+                                                        <img
+                                                            src={signaturePadPreviewUrl || lab.signature_pad_url}
+                                                            alt="Signature pad"
+                                                            className="h-20 object-contain border rounded bg-white"
+                                                        />
+                                                    </div>
+                                                )}
+                                            </div>
+
+                                            <div className="flex justify-between items-center pt-2 border-t border-gray-200 dark:border-gray-700">
+                                                <div>
+                                                    <h4 className="text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Department overrides</h4>
+                                                    <p className="text-xs text-gray-500">Override the default for specific departments only.</p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setData('signatory_rules', {
+                                                            ...data.signatory_rules,
+                                                            departments: [
+                                                                ...data.signatory_rules.departments,
+                                                                {
+                                                                    name: departments[0]?.name || '',
+                                                                    mode: data.signatory_rules.default_mode === 'dual' ? 'single' : 'dual',
+                                                                },
+                                                            ],
+                                                        })
+                                                    }
+                                                    className="inline-flex items-center px-3 py-1.5 bg-indigo-600 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest hover:bg-indigo-700"
+                                                >
+                                                    <Plus className="w-3 h-3 mr-1" /> Add Department
+                                                </button>
+                                            </div>
+
+                                            {data.signatory_rules.departments.length === 0 ? (
+                                                <p className="text-sm text-gray-500 text-center py-2 italic">No overrides — all departments use the default mode.</p>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    {data.signatory_rules.departments.map((rule, index) => (
+                                                        <div
+                                                            key={index}
+                                                            className="flex flex-col sm:flex-row gap-3 items-start sm:items-center bg-white dark:bg-gray-800 p-3 rounded border border-gray-200 dark:border-gray-700"
+                                                        >
+                                                            <div className="flex-1 w-full">
+                                                                <InputLabel value="Department" className="text-xs mb-1" />
+                                                                {departments.length > 0 ? (
+                                                                    <select
+                                                                        className="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 text-sm"
+                                                                        value={rule.name}
+                                                                        onChange={(e) => {
+                                                                            const next = [...data.signatory_rules.departments];
+                                                                            next[index] = { ...next[index], name: e.target.value };
+                                                                            setData('signatory_rules', { ...data.signatory_rules, departments: next });
+                                                                        }}
+                                                                        required
+                                                                    >
+                                                                        <option value="">Select department</option>
+                                                                        {departments.map((d) => (
+                                                                            <option key={d.id} value={d.name}>
+                                                                                {d.name}
+                                                                            </option>
+                                                                        ))}
+                                                                    </select>
+                                                                ) : (
+                                                                    <TextInput
+                                                                        className="block w-full"
+                                                                        value={rule.name}
+                                                                        onChange={(e) => {
+                                                                            const next = [...data.signatory_rules.departments];
+                                                                            next[index] = { ...next[index], name: e.target.value };
+                                                                            setData('signatory_rules', { ...data.signatory_rules, departments: next });
+                                                                        }}
+                                                                        required
+                                                                        placeholder="e.g. Haematology"
+                                                                    />
+                                                                )}
+                                                            </div>
+                                                            <div className="w-full sm:w-40">
+                                                                <InputLabel value="Mode" className="text-xs mb-1" />
+                                                                <select
+                                                                    className="mt-1 block w-full rounded-md border-gray-300 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 text-sm"
+                                                                    value={rule.mode}
+                                                                    onChange={(e) => {
+                                                                        const next = [...data.signatory_rules.departments];
+                                                                        next[index] = {
+                                                                            ...next[index],
+                                                                            mode: e.target.value as 'single' | 'dual',
+                                                                        };
+                                                                        setData('signatory_rules', { ...data.signatory_rules, departments: next });
+                                                                    }}
+                                                                >
+                                                                    <option value="single">Single</option>
+                                                                    <option value="dual">Dual</option>
+                                                                </select>
+                                                            </div>
+                                                            <div className="pt-1 sm:pt-6">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        const next = data.signatory_rules.departments.filter((_, i) => i !== index);
+                                                                        setData('signatory_rules', { ...data.signatory_rules, departments: next });
+                                                                    }}
+                                                                    className="text-red-500 hover:text-red-700 p-2 rounded-full hover:bg-red-50 dark:hover:bg-red-900/20"
+                                                                    title="Remove override"
+                                                                >
+                                                                    <Trash2 className="w-4 h-4" />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </div>
 
                                         {/* Signature Exclusion Rules */}

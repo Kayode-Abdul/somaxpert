@@ -8,6 +8,7 @@ use App\Traits\Syncable;
 use App\Traits\Auditable;
 use App\Traits\HasLab;
 use App\Traits\TamperEvident;
+use App\Support\HtmlSanitizer;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -22,6 +23,10 @@ class TestOrder extends Model
         'patient_id',
         'patient_type',
         'test_id',
+        'package_id',
+        'package_sale_id',
+        'service_type',
+        'appointment_id',
         'hospital_id',
         'doctor_id',
         'hmo_id',
@@ -49,6 +54,11 @@ class TestOrder extends Model
 
     protected $appends = ['balance', 'net_price'];
 
+    public function setNotesAttribute($value): void
+    {
+        $this->attributes['notes'] = HtmlSanitizer::clean($value);
+    }
+
     public function getBalanceAttribute()
     {
         if (array_key_exists('balance', $this->attributes) && $this->attributes['balance'] !== null) {
@@ -75,6 +85,16 @@ class TestOrder extends Model
     public function test()
     {
         return $this->belongsTo(Test::class);
+    }
+
+    public function package()
+    {
+        return $this->belongsTo(LabPackage::class, 'package_id');
+    }
+
+    public function packageSale()
+    {
+        return $this->belongsTo(PackageSale::class, 'package_sale_id');
     }
 
     public function hospital()
@@ -105,5 +125,20 @@ class TestOrder extends Model
     public function payments()
     {
         return $this->hasMany(Payment::class);
+    }
+
+    public function appointment()
+    {
+        return $this->belongsTo(Appointment::class);
+    }
+
+    public function diagnosticStudy()
+    {
+        return $this->hasOne(DiagnosticStudy::class);
+    }
+
+    public function isLabService(): bool
+    {
+        return ($this->service_type ?? 'lab') === 'lab';
     }
 }
